@@ -1,0 +1,46 @@
+{
+  "Name": "Apolus",
+  "Version": "0.7.0",
+  "Publisher": "Noche Confy",
+  "Tagline": "Tu música del PC y de internet, con letras que van al segundo.",
+  "Exe": "Apolus.exe",
+  "Folder": "Apolus",
+  "UninstallKey": "Apolus",
+  "OldUninstallKeys": [],
+  "OldFiles": [],
+  "HiddenFiles": [],
+  "Accent": "#FFF2F2F2",
+  "Accent2": "#FFBDBDC2",
+  "Accent3": "#FFFFFFFF",
+  "OnAccent": "#FF000000",
+  "Back1": "#FF121214",
+  "Back2": "#FF000000",
+  "Features": [
+    {
+      "Glyph": "",
+      "Title": "Tu música",
+      "Text": "La de tu carpeta Música, con sus portadas, y la de YouTube Music para escuchar y guardar."
+    },
+    {
+      "Glyph": "",
+      "Title": "Letras al segundo",
+      "Text": "Palabra a palabra, y ajustadas solas a tu versión de cada canción."
+    },
+    {
+      "Glyph": "",
+      "Title": "Con Elysium",
+      "Text": "La isla, la Interfaz y las teclas de música lo ven y lo manejan."
+    }
+  ],
+  "StartMenuComment": "Apolus: tu música",
+  "Included": "Tus escuchas, favoritas y ajustes se quedan en este PC.",
+  "StartupArgs": "",
+  "UninstallCommands": [],
+  "RunValue": "",
+  "DataFolders": [
+    "%APPDATA%\\Apolus",
+    "%LOCALAPPDATA%\\Apolus"
+  ],
+  "KeepDataNote": "",
+  "OldShortcuts": []
+}

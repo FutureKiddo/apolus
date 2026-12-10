@@ -1,0 +1,153 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Leer tu música del móvil (Android 13 y después; antes, el permiso de almacenamiento) -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <!-- Seguir sonando con la pantalla apagada, con sus controles en la notificación -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Las letras (LyricsPlus y LRCLIB, gratis) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Saber si hay Wi-Fi («Buscar letras solo con Wi-Fi») -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Tus aparatos (Enlace): oír los avisos de los otros Apolus de tu Wi-Fi mientras buscas uno nuevo -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- El widget «Cascos»: la batería de tus auriculares Bluetooth («Dispositivos cercanos»; antes de Android 12, Bluetooth) -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+
+    <!-- Para saber si está la app de Vaitor (que lleva lo que suena a Elysium, en el PC) -->
+    <queries>
+        <package android:name="com.nocheconfy.vaitor" />
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_apolus_laurel"
+        android:roundIcon="@mipmap/ic_apolus_laurel"
+        android:label="Apolus"
+        android:supportsRtl="false"
+        android:usesCleartextTraffic="true"
+        android:theme="@style/Tema.Apolus">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Los cinco iconos de la app (Ajustes › Personalización): solo uno está encendido a la vez -->
+        <activity-alias
+            android:name=".IconoSolPlay"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_apolus"
+            android:roundIcon="@mipmap/ic_apolus"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconoLira"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_apolus_lira"
+            android:roundIcon="@mipmap/ic_apolus_lira"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconoSol"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_apolus_sol"
+            android:roundIcon="@mipmap/ic_apolus_sol"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconoLaurel"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_apolus_laurel"
+            android:roundIcon="@mipmap/ic_apolus_laurel"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconoSonora"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_apolus_sonora"
+            android:roundIcon="@mipmap/ic_apolus_sonora"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <!-- El reproductor: sigue sonando fuera de la app; los mandos de la notificación, los cascos, el coche
+             y Elysium (con la app de Vaitor) hablan con su sesión. -->
+        <service
+            android:name=".musica.Servicio"
+            android:exported="true"
+            android:foregroundServiceType="mediaPlayback">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+            </intent-filter>
+        </service>
+
+        <!-- El widget de la pantalla de inicio (4×2): carátula, qué suena, avance y mandos. -->
+        <receiver
+            android:name=".musica.WidgetApolus"
+            android:exported="false"
+            android:label="Apolus">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_apolus" />
+        </receiver>
+
+        <!-- El widget «Cascos» (2×2 o 2×1): la batería de tus auriculares. -->
+        <receiver
+            android:name=".musica.WidgetCascos"
+            android:exported="false"
+            android:label="Cascos">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_cascos" />
+        </receiver>
+
+        <!-- Al conectar o quitar unos cascos se repinta «Cascos» (avisos del sistema; solo los puede mandar Android). -->
+        <receiver
+            android:name=".musica.CascosReceptor"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+                <action android:name="android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED" />
+                <action android:name="android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

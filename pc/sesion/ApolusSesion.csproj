@@ -1,0 +1,14 @@
+<!-- El ayudante de Apolus para PC: se presenta a Windows como el reproductor «Apolus» (la sesión multimedia), para que
+     lo vean y lo controlen la isla, la Interfaz y los widgets de Orbit, las teclas multimedia y el panel de volumen. -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.22000.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AssemblyName>ApolusSesion</AssemblyName>
+    <RootNamespace>ApolusSesion</RootNamespace>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>es</SatelliteResourceLanguages>
+  </PropertyGroup>
+</Project>

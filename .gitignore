@@ -1,0 +1,24 @@
+# Gradle / Kotlin / IDE
+.gradle/
+.kotlin/
+.idea/
+build/
+*/build/
+local.properties
+
+# firma (nunca al repositorio)
+*.jks
+*.keystore
+key.properties
+
+# entregas, copias y compilados
+entregas/
+respaldo/
+*.apk
+*.aab
+*.exe
+*.zip
+
+# el ayudante de Windows (C#): solo el código
+pc/sesion/obj/
+pc/sesion/bin/

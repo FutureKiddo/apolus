@@ -1,0 +1,400 @@
+// Tus mezclas: listas que hace Apolus solo, con lo que te gusta, y que se renuevan cada cierto tiempo (Op.mezclasCada,
+// en días). Las que no guardas se borran en cada renovación y salen otras con canciones nuevas; las que guardas se
+// quedan para siempre (en Biblioteca › Listas).
+//
+// De dónde salen:
+//  · «Tus ondas»: los géneros que marcas con «Me gusta» (trap argentino, city pop…). Para cada una, las listas de
+//    YouTube Music de esa onda y lo más nuevo («trap argentino 2026»): sale una mezcla de 50 con Duki, Trueno, Lit
+//    Killa, Milo J… (como mucho 3 de cada artista).
+//  · Tus artistas: los de las canciones que marcas con «Me gusta» y los que más escuchas → «Mezcla de Duki» (lo suyo
+//    y lo que suena con él).
+//  · «Descubrimiento»: lo que sale de lo que más te gusta, pero solo lo que no tienes ni has escuchado nunca.
+//
+// Para que siempre cambie: lo que ya se te propuso en las últimas renovaciones casi no vuelve (salvo lo que te gustó),
+// lo que escuchas mucho estos días tampoco, y cada renovación baraja un poco distinto.
+package com.nocheconfy.apolus.datos
+
+import com.nocheconfy.apolus.plataforma.Contexto
+import com.nocheconfy.apolus.red.Red
+import com.nocheconfy.apolus.red.TipoRed
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.Calendar
+import kotlin.random.Random
+
+object Mezclas {
+    data class Mezcla(
+        val id: String,
+        /** onda | artista | descubrir */
+        val tipo: String,
+        val kicker: String,
+        val titulo: String,
+        /** «Duki, Trueno, Milo J y más» */
+        val detalle: String,
+        val canciones: List<Cancion>,
+        val creada: Long,
+        val guardada: Boolean = false,
+        /** de qué sale (la onda o el artista), para saber qué hay que rehacer */
+        val de: String = "",
+    )
+
+    /** Un género que se puede marcar: su nombre y lo que se busca en YouTube Music. */
+    data class Onda(val nombre: String, val busqueda: String = nombre.lowercase())
+
+    val CATALOGO = listOf(
+        Onda("Trap argentino"), Onda("Reguetón", "reggaeton"), Onda("Rap español"), Onda("Trap latino"), Onda("Drill"),
+        Onda("Pop latino"), Onda("Corridos tumbados"), Onda("Cumbia"), Onda("Bachata"), Onda("Salsa"), Onda("Flamenco"),
+        Onda("R&B", "r&b"), Onda("Hip hop", "hip hop"), Onda("Pop"), Onda("Indie"), Onda("Rock alternativo"),
+        Onda("City pop", "city pop japan"), Onda("Funk brasileño", "funk brasileiro"), Onda("Afrobeats"), Onda("K-pop", "kpop"),
+        Onda("Phonk"), Onda("Lo-fi", "lofi hip hop"), Onda("House", "house music"), Onda("Techno"), Onda("Electrónica", "electronic music"),
+        Onda("Jazz"), Onda("Soul"), Onda("Clásica", "classical music"), Onda("Metal"), Onda("Punk"),
+    )
+
+    private val _mezclas = MutableStateFlow<List<Mezcla>>(emptyList())
+    val mezclas: StateFlow<List<Mezcla>> = _mezclas.asStateFlow()
+
+    /** las ondas que te gustan (por su nombre; las tuyas propias también) */
+    private val _ondas = MutableStateFlow<List<String>>(emptyList())
+    val ondas: StateFlow<List<String>> = _ondas.asStateFlow()
+
+    /** lo que se está haciendo ahora (para enseñar su sitio): los «de» de las mezclas en camino */
+    private val _haciendo = MutableStateFlow<Set<String>>(emptySet())
+    val haciendo: StateFlow<Set<String>> = _haciendo.asStateFlow()
+
+    private val _renovada = MutableStateFlow(0L)
+    val renovada: StateFlow<Long> = _renovada.asStateFlow()
+
+    /** los vídeos propuestos en cada una de las últimas renovaciones (la más nueva, al final) */
+    private val propuestas = ArrayDeque<Set<String>>()
+    private var archivo: File? = null
+    @Volatile private var esperando = false
+    private val cerrojo = Mutex()
+    private val ambito = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    /** Cada cuánto se renuevan (Op.mezclasCada días). */
+    val cada: Long get() = (Op.mezclasCada.v.toLong().coerceIn(1, 30)) * 86_400_000L
+
+    /** Cuándo toca la próxima renovación. */
+    fun proxima(): Long = _renovada.value + cada
+
+    fun cargar(ctx: Contexto) {
+        if (archivo != null) return
+        // las canciones de tu música se guardan por su número: hasta que no está leída tu biblioteca no se encuentran
+        // (y una lista de Spotify hecha con tu música se perdería al guardar). Se lee en cuanto esté.
+        if (!Biblioteca.cargada.value) {
+            if (!esperando) { esperando = true; ambito.launch { Biblioteca.cargada.first { it }; cargar(ctx) } }
+            return
+        }
+        val f = File(ctx.filesDir, "mezclas.json")
+        archivo = f
+        if (!f.exists()) return
+        runCatching {
+            val j = JSONObject(f.readText())
+            _renovada.value = j.optLong("renovada")
+            j.optJSONArray("ondas")?.let { a -> _ondas.value = (0 until a.length()).map { a.getString(it) } }
+            j.optJSONArray("propuestas")?.let { a ->
+                for (i in 0 until a.length()) a.getJSONArray(i).let { r -> propuestas += (0 until r.length()).map { r.getString(it) }.toSet() }
+            }
+            val ms = j.getJSONArray("mezclas")
+            _mezclas.value = (0 until ms.length()).mapNotNull { i ->
+                val o = ms.getJSONObject(i)
+                val cs = o.getJSONArray("c")
+                val canciones = (0 until cs.length()).mapNotNull { k -> cs.getJSONObject(k).let { x -> if (x.has("l")) Biblioteca.cancion(x.getLong("l")) else EnRed.leer(x) } }
+                if (canciones.isEmpty()) null
+                else Mezcla(o.getString("id"), o.getString("tipo"), o.getString("k"), o.getString("t"), o.optString("d"), canciones,
+                    o.optLong("creada"), o.optBoolean("g"), o.optString("de"))
+            }
+            for (m in _mezclas.value) EnRed.recordar(m.canciones)
+        }
+    }
+
+    /** Lee lo guardado y, por detrás, renueva si toca (sigue aunque cierres la pantalla). */
+    fun pedir(ctx: Contexto, forzar: Boolean = false) {
+        ambito.launch {
+            Biblioteca.cargada.first { it }
+            cargar(ctx)
+            renovar(forzar)
+        }
+    }
+
+    fun mezcla(id: String): Mezcla? = _mezclas.value.firstOrNull { it.id == id }
+
+    /** Marca (o desmarca) una onda; si es nueva, su mezcla se hace ya. */
+    fun gustarOnda(nombre: String, si: Boolean) {
+        val n = nombre.trim().ifBlank { return }.let { e -> CATALOGO.firstOrNull { it.nombre.equals(e, true) }?.nombre ?: e.replaceFirstChar { it.uppercase() } }
+        _ondas.value = if (si) (_ondas.value.filter { !it.equals(n, true) } + n) else _ondas.value.filter { !it.equals(n, true) }
+        if (!si) _mezclas.value = _mezclas.value.filter { it.guardada || !(it.tipo == "onda" && it.de.equals(n, true)) }
+        guardar()
+        if (si && Red.disponible) ambito.launch { cerrojo.withLock { hacerUna("onda", n) } }
+    }
+
+    /** Guardar una mezcla: ya no se borra al renovar (sale en tu Biblioteca para siempre). */
+    fun guardarMezcla(id: String, si: Boolean) {
+        // las de Spotify no se renuevan: o están guardadas o se quitan
+        if (!si && mezcla(id)?.tipo == "spotify") return quitar(id)
+        _mezclas.value = _mezclas.value.map { if (it.id == id) it.copy(guardada = si) else it }
+        guardar()
+    }
+
+    fun quitar(id: String) {
+        _mezclas.value = _mezclas.value.filter { it.id != id }
+        guardar()
+    }
+
+    /**
+     * Una lista que no hace Apolus (la que traes de Spotify, tipo «spotify»): se guarda para siempre en tu Biblioteca.
+     * Si ya había una de lo mismo ([Mezcla.de]), la cambia por esta.
+     */
+    suspend fun anadir(ctx: Contexto, m: Mezcla) {
+        Biblioteca.cargada.first { it }
+        cargar(ctx)
+        EnRed.recordar(m.canciones)
+        _mezclas.value = _mezclas.value.filter { !(it.tipo == m.tipo && it.de == m.de) } + m.copy(guardada = true)
+        guardar()
+    }
+
+    /** «Duki, Trueno, Milo J y más»: los artistas que más salen. */
+    fun detalle(l: List<Cancion>): String = detalleDe(l)
+
+    /**
+     * Si toca (o [forzar]): borra las que no guardaste y hace las de esta vez. Cada mezcla sale en cuanto está; si
+     * no hay internet, se quedan las de antes.
+     */
+    suspend fun renovar(forzar: Boolean = false) = cerrojo.withLock {
+        if (!Red.disponible) return@withLock
+        val vivas = _mezclas.value.filter { !it.guardada }
+        val toca = forzar || vivas.isEmpty() || System.currentTimeMillis() >= proxima()
+        if (!toca) {
+            // lo que falte (una onda nueva sin su mezcla) se hace igual
+            for (o in _ondas.value) if (_mezclas.value.none { !it.guardada && it.tipo == "onda" && it.de.equals(o, true) }) hacerUna("onda", o)
+            return@withLock
+        }
+        val plan = planDeHoy()
+        if (plan.isEmpty()) return@withLock
+        _haciendo.value = plan.map { it.second }.toSet()
+        // lo de la vez anterior se aparta para no repetirlo
+        val antes = vivas.flatMap { m -> m.canciones.mapNotNull { it.red } }.toSet()
+        if (antes.isNotEmpty()) { propuestas += antes; while (propuestas.size > 4) propuestas.removeFirst() }
+        val nuevas = mutableListOf<Mezcla>()
+        for ((tipo, de) in plan) {
+            val m = runCatching { hacer(tipo, de) }.getOrNull()
+            if (m != null) {
+                nuevas += m
+                // en cuanto sale, sustituye a la vieja del mismo tipo
+                _mezclas.value = _mezclas.value.filter { it.guardada || !(it.tipo == m.tipo && it.de == m.de) } + m
+            }
+            _haciendo.value = _haciendo.value - de
+        }
+        _haciendo.value = emptySet()
+        if (nuevas.isNotEmpty()) {
+            // las que no se rehicieron esta vez (sin internet a medias) se quedan; las demás viejas ya se fueron
+            _renovada.value = System.currentTimeMillis()
+            _mezclas.value = ordenar(_mezclas.value)
+            guardar()
+        }
+    }
+
+    private suspend fun hacerUna(tipo: String, de: String) {
+        _haciendo.value = _haciendo.value + de
+        val m = runCatching { hacer(tipo, de) }.getOrNull()
+        if (m != null) {
+            _mezclas.value = ordenar(_mezclas.value.filter { it.guardada || !(it.tipo == m.tipo && it.de == m.de) } + m)
+            guardar()
+        }
+        _haciendo.value = _haciendo.value - de
+    }
+
+    private fun ordenar(l: List<Mezcla>): List<Mezcla> {
+        val orden = listOf("descubrir", "onda", "artista")
+        return l.sortedWith(compareBy<Mezcla> { it.guardada }.thenBy { orden.indexOf(it.tipo) }.thenByDescending { it.creada })
+    }
+
+    /** Qué mezclas tocan: tus ondas (6 como mucho), tus 2 artistas y el descubrimiento. */
+    private fun planDeHoy(): List<Pair<String, String>> = buildList {
+        for (o in _ondas.value.takeLast(6)) add("onda" to o)
+        for (a in artistasTuyos().take(2)) add("artista" to a)
+        if (semillas(4).isNotEmpty()) add("descubrir" to "descubrir")
+    }
+
+    private suspend fun hacer(tipo: String, de: String): Mezcla? = when (tipo) {
+        "onda" -> deOnda(de)
+        "artista" -> deArtista(de)
+        else -> descubrimiento()
+    }
+
+    // ── lo que te gusta ──
+
+    /** Tus artistas: los de tus «Me gusta» pesan mucho; luego los minutos que llevas con cada uno. */
+    private fun artistasTuyos(): List<String> {
+        val puntos = HashMap<String, Double>()
+        for (id in Favoritas.datos.value) Biblioteca.cancion(id)?.let { puntos.merge(it.artistaPrincipal, 3.0, Double::plus) }
+        for ((id, e) in Escuchas.datos.value) Biblioteca.cancion(id)?.let { puntos.merge(it.artistaPrincipal, e.ms / 600_000.0, Double::plus) }
+        return puntos.entries.filter { it.key.isNotBlank() && !it.key.equals("Artista desconocido", true) }
+            .sortedByDescending { it.value }.map { it.key }
+    }
+
+    /** Las canciones que más te gustan, de artistas distintos: tus «Me gusta» primero, luego lo más escuchado. */
+    private fun semillas(n: Int): List<Cancion> {
+        val favs = Favoritas.datos.value.mapNotNull { Biblioteca.cancion(it) }.shuffled(Random(ronda()))
+        val oidas = Escuchas.datos.value.entries.sortedByDescending { it.value.veces * 3 + it.value.ms / 60_000 }.mapNotNull { Biblioteca.cancion(it.key) }
+        val r = mutableListOf<Cancion>()
+        for (c in favs + oidas) {
+            if (r.none { it.artistaPrincipal == c.artistaPrincipal }) r += c
+            if (r.size == n) break
+        }
+        return r
+    }
+
+    /** Un número distinto en cada renovación (para barajar distinto cada vez, pero igual dentro de la misma). */
+    private fun ronda(): Long = System.currentTimeMillis() / cada
+
+    // ── cómo se hace cada una ──
+
+    private suspend fun deOnda(nombre: String): Mezcla? {
+        val q = CATALOGO.firstOrNull { it.nombre.equals(nombre, true) }?.busqueda ?: nombre.lowercase()
+        val año = Calendar.getInstance().get(Calendar.YEAR)
+        val bolsa = Bolsa()
+        // las listas de YouTube Music de esa onda: lo de arriba de cada una pesa más
+        val listas = runCatching { Red.buscarListas(q) }.getOrDefault(emptyList()).take(3)
+        listas.forEachIndexed { k, l ->
+            runCatching { Red.lista(l.url, 100) }.getOrDefault(emptyList()).forEachIndexed { i, c -> bolsa.sumar(c, (1.0 - k * 0.15) / (1 + i / 30.0)) }
+        }
+        // lo más nuevo de la onda
+        runCatching { Red.buscar("$q $año", TipoRed.Canciones).canciones }.getOrDefault(emptyList())
+            .forEachIndexed { i, c -> bolsa.sumar(c, 1.1 / (1 + i / 10.0)) }
+        val canciones = bolsa.elegir(50, porArtista = 3)
+        if (canciones.size < 10) return null
+        return Mezcla("onda:$nombre#${System.currentTimeMillis()}", "onda", "Tu mezcla de", nombre, detalleDe(canciones), canciones,
+            System.currentTimeMillis(), de = nombre)
+    }
+
+    private suspend fun deArtista(artista: String): Mezcla? {
+        val bolsa = Bolsa()
+        val suyas = runCatching { Red.buscar(artista, TipoRed.Canciones).canciones }.getOrDefault(emptyList())
+            .filter { Biblioteca.normal(it.artista).contains(Biblioteca.normal(artista)) }
+        suyas.forEachIndexed { i, c -> bolsa.sumar(c, 0.9 / (1 + i / 8.0)) }
+        // lo que suena con él: la mezcla de su canción que más te gusta (o de la primera suya)
+        val semilla = (Favoritas.datos.value.mapNotNull { Biblioteca.cancion(it) } + Escuchas.datos.value.keys.mapNotNull { Biblioteca.cancion(it) })
+            .firstOrNull { it.artistaPrincipal == artista }
+        val video = semilla?.red ?: semilla?.let { Red.cancionPara(it.titulo, it.artista)?.red } ?: suyas.firstOrNull()?.red
+        if (video != null) runCatching { Red.mezcla(video) }.getOrDefault(emptyList()).forEachIndexed { i, c -> bolsa.sumar(c, 1.0 / (1 + i / 20.0)) }
+        // y lo que sale de otra suya (más variedad)
+        suyas.drop(1).firstOrNull { it.red != video }?.red?.let { v2 ->
+            runCatching { Red.mezcla(v2) }.getOrDefault(emptyList()).forEachIndexed { i, c -> bolsa.sumar(c, 0.8 / (1 + i / 20.0)) }
+        }
+        val canciones = bolsa.elegir(40, porArtista = 4, delQueSale = artista to 10)
+        if (canciones.size < 10) return null
+        return Mezcla("artista:$artista#${System.currentTimeMillis()}", "artista", "Mezcla de", artista, detalleDe(canciones, primero = artista), canciones,
+            System.currentTimeMillis(), de = artista)
+    }
+
+    private suspend fun descubrimiento(): Mezcla? {
+        val bolsa = Bolsa(soloNuevo = true)
+        for (s in semillas(4)) {
+            val video = s.red ?: runCatching { Red.cancionPara(s.titulo, s.artista)?.red }.getOrNull() ?: continue
+            runCatching { Red.mezcla(video) }.getOrDefault(emptyList()).forEachIndexed { i, c -> bolsa.sumar(c, 1.0 / (1 + i / 15.0)) }
+        }
+        val canciones = bolsa.elegir(30, porArtista = 2)
+        if (canciones.size < 8) return null
+        return Mezcla("descubrir#${System.currentTimeMillis()}", "descubrir", "Para ti, cada ${cadaTexto()}", "Descubrimiento",
+            detalleDe(canciones), canciones, System.currentTimeMillis(), de = "descubrir")
+    }
+
+    fun cadaTexto(): String = when (Op.mezclasCada.v.toInt()) { 1 -> "día"; 7 -> "semana"; else -> "${Op.mezclasCada.v.toInt()} días" }
+
+    private fun detalleDe(l: List<Cancion>, primero: String? = null): String {
+        val artistas = (listOfNotNull(primero) + l.groupingBy { it.artistaPrincipal }.eachCount().entries.sortedByDescending { it.value }.map { it.key })
+            .distinctBy { Biblioteca.normal(it) }.take(3)
+        return artistas.joinToString(", ") + " y más"
+    }
+
+    /**
+     * Donde se juntan las candidatas con sus puntos. Al elegir: lo ya propuesto hace poco casi no cuenta (salvo si te
+     * gustó), lo que escuchas mucho estos días cuenta menos, y un poco de azar distinto en cada renovación.
+     */
+    private class Bolsa(val soloNuevo: Boolean = false) {
+        private val puntos = LinkedHashMap<String, Pair<Cancion, Double>>()
+
+        fun sumar(c: Cancion, p: Double) {
+            val clave = Biblioteca.normal(c.titulo) + "|" + Biblioteca.normal(c.artistaPrincipal)
+            val antes = puntos[clave]
+            puntos[clave] = (antes?.first ?: c) to ((antes?.second ?: 0.0) + p)
+        }
+
+        fun elegir(cuantas: Int, porArtista: Int, delQueSale: Pair<String, Int>? = null): List<Cancion> {
+            val favs = Favoritas.datos.value
+            val tuyos = artistasTuyos().take(12).toSet()
+            val viejas = propuestas.flatten().toSet()
+            val ahora = System.currentTimeMillis()
+            val escuchas = Escuchas.datos.value
+            val enTuBiblioteca = Biblioteca.canciones.value.map { Biblioteca.normal(it.titulo) + "|" + Biblioteca.normal(it.artistaPrincipal) }.toSet()
+            val azar = Random(ronda() xor puntos.size.toLong())
+            val notas = puntos.entries.mapNotNull { (clave, v) ->
+                val (c, p) = v
+                val gusta = c.id in favs
+                val oida = escuchas[c.id]
+                if (soloNuevo && (gusta || oida != null || clave in enTuBiblioteca)) return@mapNotNull null
+                var n = p
+                if (c.artistaPrincipal in tuyos) n *= 1.35
+                if (c.red != null && c.red in viejas && !gusta) n *= 0.12
+                if (oida != null && ahora - oida.ultima < 7 * 86_400_000L && oida.veces >= 3) n *= 0.5
+                n *= 0.8 + azar.nextDouble() * 0.4
+                c to n
+            }.sortedByDescending { it.second }
+            val porQuien = HashMap<String, Int>()
+            val r = mutableListOf<Cancion>()
+            for ((c, _) in notas) {
+                // «Milo J», «Milo j» y «MILO J» son el mismo
+                val a = Biblioteca.normal(c.artistaPrincipal)
+                val tope = if (delQueSale != null && a == Biblioteca.normal(delQueSale.first)) delQueSale.second else porArtista
+                if ((porQuien[a] ?: 0) >= tope) continue
+                porQuien[a] = (porQuien[a] ?: 0) + 1
+                r += c
+                if (r.size == cuantas) break
+            }
+            return separar(r, azar)
+        }
+
+        /** Que no suenen dos del mismo artista seguidas (si se puede). */
+        private fun separar(l: List<Cancion>, azar: Random): List<Cancion> {
+            // un poco revuelta (lo mejor no siempre delante), sin dos del mismo seguidas
+            val quedan = l.chunked(6).flatMap { it.shuffled(azar) }.toMutableList()
+            val r = mutableListOf<Cancion>()
+            while (quedan.isNotEmpty()) {
+                val i = quedan.indexOfFirst { Biblioteca.normal(it.artistaPrincipal) != r.lastOrNull()?.let { u -> Biblioteca.normal(u.artistaPrincipal) } }
+                r += quedan.removeAt(if (i >= 0) i else 0)
+            }
+            return r
+        }
+    }
+
+    private fun guardar() {
+        val f = archivo ?: return
+        val j = JSONObject().put("renovada", _renovada.value)
+            .put("ondas", JSONArray(_ondas.value))
+            .put("propuestas", JSONArray().apply { for (p in propuestas) put(JSONArray(p.toList())) })
+            .put("mezclas", JSONArray().apply {
+                for (m in _mezclas.value) put(JSONObject().put("id", m.id).put("tipo", m.tipo).put("k", m.kicker).put("t", m.titulo).put("d", m.detalle)
+                    .put("creada", m.creada).put("g", m.guardada).put("de", m.de)
+                    .put("c", JSONArray().apply { for (c in m.canciones) put(if (c.red != null) EnRed.json(c) else JSONObject().put("l", c.id)) }))
+            })
+        ambito.launch {
+            runCatching {
+                val tmp = File(f.parentFile, "mezclas.json.tmp")
+                tmp.writeText(j.toString())
+                reemplazar(tmp, f)
+            }
+        }
+    }
+}

@@ -1,0 +1,397 @@
+// Lo que en el móvil hace Android y en el PC hace otra cosa: los mismos nombres que
+// app/src/main/java/.../plataforma/Plataforma.kt, para que el código compartido (comun/src) sea igual en los dos.
+package com.nocheconfy.apolus.plataforma
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.loadXmlImageVector
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontVariation
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.text.platform.SystemFont
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.sp
+import com.nocheconfy.apolus.datos.Cancion
+import org.jetbrains.skia.Image as SkImage
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.SamplingMode
+import org.jetbrains.skia.Surface
+import org.json.JSONObject
+import org.xml.sax.InputSource
+import java.io.File
+import kotlin.math.PI
+
+/** En el PC: dónde guarda Apolus lo suyo (%APPDATA%\Apolus) y su caché (%LOCALAPPDATA%\Apolus). */
+class Contexto(val filesDir: File, val cacheDir: File) {
+    val applicationContext: Contexto get() = this
+
+    companion object {
+        val app: Contexto by lazy {
+            val reales = File(System.getenv("APPDATA") ?: System.getProperty("user.home"), "Apolus")
+            val cache = File(System.getenv("LOCALAPPDATA") ?: reales.path, "Apolus\\cache")
+            // las pruebas (--captura, --prueba-…) trabajan sobre una copia: nunca tocan tus escuchas ni tus ajustes
+            // las pruebas del Enlace: dos Apolus a la vez, cada uno con su carpeta (una copia; tampoco tocan lo tuyo)
+            val propia = System.getProperty("apolus.datos")?.let(::File)
+            val datos = if (propia != null) propia.also { d ->
+                if (!d.exists()) { d.mkdirs(); reales.listFiles { f -> f.isFile && f.extension == "json" && f.name != "enlace.json" && f.name != "escuchas.json" }?.forEach { it.copyTo(File(d, it.name), true) } }
+            } else if (System.getProperty("apolus.prueba") == null) reales else {
+                val copia = File(cache.parentFile, "prueba")
+                copia.deleteRecursively()
+                copia.mkdirs()
+                // con el id de este aparato: si no, tus escuchas (guardadas a su nombre) parecerían de otro
+                reales.listFiles { f -> f.isFile && (f.extension == "json" || f.name == "dispositivo-id.txt") }?.forEach { it.copyTo(File(copia, it.name), true) }
+                copia
+            }
+            Contexto(datos.apply { mkdirs() }, cache.apply { mkdirs() })
+        }
+    }
+}
+
+val LocalContexto = staticCompositionLocalOf { Contexto.app }
+
+/** Cómo se llama donde está tu música («en tu PC»). */
+object Dispositivo {
+    /** el diseño de escritorio (barra lateral, barra de reproducción abajo) con la ventana ancha */
+    const val escritorio = true
+    const val nombre = "PC"
+}
+
+object Reloj {
+    fun ms(): Long = System.nanoTime() / 1_000_000
+}
+
+/** Para dibujar sin ventana (las capturas de prueba): el tamaño que tendría. */
+object Ventana {
+    var forzada: Pantalla? = null
+}
+
+/** El tamaño de la ventana en dp. */
+@Composable
+fun pantalla(): Pantalla {
+    Ventana.forzada?.let { return it }
+    val v = LocalWindowInfo.current.containerSize
+    val d = LocalDensity.current.density
+    val alto = (v.height / d).toInt()
+    return Pantalla((v.width / d).toInt(), alto, alto)
+}
+
+/** En el PC la pantalla no se apaga por mirar la letra (Windows ya lo decide). */
+@Composable
+fun MantenerEncendida(si: Boolean) {}
+
+/** «Atrás»: la tecla Esc o el botón de atrás del ratón (el último que se ha puesto manda, como en Android). */
+object Atrases {
+    class Entrada(val activo: () -> Boolean, val accion: () -> Unit)
+
+    val pila = mutableStateListOf<Entrada>()
+
+    /** Hace el «atrás» de lo de encima; false si nadie lo quería. */
+    fun atras(): Boolean {
+        val e = pila.lastOrNull { it.activo() } ?: return false
+        e.accion()
+        return true
+    }
+}
+
+@Composable
+fun Atras(enabled: Boolean = true, onBack: () -> Unit) {
+    val activo by rememberUpdatedState(enabled)
+    val accion by rememberUpdatedState(onBack)
+    DisposableEffect(Unit) {
+        val e = Atrases.Entrada({ activo }, { accion() })
+        Atrases.pila += e
+        onDispose { Atrases.pila -= e }
+    }
+}
+
+/** Ajustes guardados en el PC (un JSON por nombre en %APPDATA%\Apolus). */
+class Cajon(private val f: File) {
+    private val valores = LinkedHashMap<String, Any>()
+
+    init {
+        runCatching {
+            val j = JSONObject(f.readText())
+            for (k in j.keys()) when (val v = j.get(k)) {
+                is Boolean -> valores[k] = v
+                is Number -> valores[k] = v.toFloat()
+                is String -> valores[k] = v
+            }
+        }
+    }
+
+    @Synchronized
+    fun todo(): Map<String, Any?> = LinkedHashMap(valores)
+
+    fun texto(k: String, def: String): String = valores[k] as? String ?: def
+    fun si(k: String, def: Boolean): Boolean = valores[k] as? Boolean ?: def
+
+    @Synchronized
+    fun poner(k: String, v: Any) {
+        valores[k] = if (v is Int) v.toFloat() else v
+        val texto = JSONObject(valores as Map<*, *>).toString()
+        runCatching {
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(texto)
+            com.nocheconfy.apolus.datos.reemplazar(tmp, f)
+        }
+    }
+}
+
+object Almacen {
+    private val abiertos = HashMap<String, Cajon>()
+
+    @Synchronized
+    fun abrir(ctx: Contexto, nombre: String): Cajon = abiertos.getOrPut(nombre) { Cajon(File(ctx.filesDir, "$nombre.json")) }
+}
+
+/** En el PC el desenfoque de verdad funciona siempre. */
+val desenfoqueReal: Boolean get() = true
+
+/** En el PC no hay datos móviles: siempre «como con Wi-Fi». */
+fun conWifi(ctx: Contexto): Boolean = true
+
+/** Las fuentes de Apolus (las mismas que en el móvil, en pc/src/main/resources/fuentes). */
+@OptIn(ExperimentalTextApi::class)
+object Fuentes {
+    private val datos = HashMap<String, ByteArray>()
+
+    private fun leer(nombre: String): ByteArray = synchronized(datos) {
+        datos.getOrPut(nombre) { Fuentes::class.java.getResourceAsStream("/fuentes/$nombre.ttf")!!.use { it.readBytes() } }
+    }
+
+    /** Una fuente variable a un grosor exacto (o una fija, sin [variable]). */
+    private fun f(nombre: String, peso: Int, variable: Boolean = true) =
+        if (variable) Font("$nombre-$peso", leer(nombre), FontWeight(peso), FontStyle.Normal, FontVariation.Settings(FontVariation.weight(peso)))
+        else Font(nombre, leer(nombre), FontWeight(peso), FontStyle.Normal)
+
+    val interTight = FontFamily(f("intertight", 700), f("intertight", 800))
+
+    val inter = FontFamily(f("inter", 400), f("inter", 500), f("inter", 600), f("inter", 700), f("inter", 800))
+
+    private val familias = HashMap<String, FontFamily>()
+    private fun cache(clave: String, crear: () -> FontFamily) = synchronized(familias) { familias.getOrPut(clave, crear) }
+
+    /** Una fuente de Windows (C:/Windows/Fonts) con sus ejes: la Bahnschrift estrecha hace de «Condensada». */
+    private fun deWindows(archivo: String, peso: Int, vararg ejes: FontVariation.Setting): FontFamily? = runCatching {
+        val f = File(System.getenv("WINDIR") ?: "C:/Windows", "Fonts/$archivo")
+        FontFamily(Font("win-$archivo-$peso", f.readBytes(), FontWeight(peso), FontStyle.Normal, FontVariation.Settings(FontVariation.weight(peso), *ejes)))
+    }.getOrNull()
+
+    private val propias = HashMap<String, FontFamily>()
+
+    fun familia(clave: String, peso: Int): FontFamily = when {
+        clave.startsWith(com.nocheconfy.apolus.datos.FuentesPropias.PREFIJO) -> synchronized(propias) {
+            propias.getOrPut("$clave|$peso") {
+                com.nocheconfy.apolus.datos.FuentesPropias.archivo(clave)?.let { a ->
+                    runCatching {
+                        FontFamily(Font(a.path, a.readBytes(), FontWeight(peso), FontStyle.Normal, FontVariation.Settings(FontVariation.weight(peso))))
+                    }.getOrNull()
+                } ?: interTight
+            }
+        }
+        else -> deLaApp(clave, peso)
+    }
+
+    /** Si un archivo es un tipo de letra que se puede usar. */
+    fun valida(a: File): Boolean = runCatching { org.jetbrains.skia.FontMgr.default.makeFromData(org.jetbrains.skia.Data.makeFromBytes(a.readBytes())) != null }
+        .getOrDefault(false)
+
+    private fun deLaApp(clave: String, peso: Int): FontFamily = when (clave) {
+        "inter" -> FontFamily(f("inter", peso))
+        "unbounded" -> FontFamily(f(if (peso <= 350) "unbounded_light" else if (peso <= 550) "unbounded_medium" else "unbounded_semibold", peso, false))
+        "bricolage" -> FontFamily(f(if (peso <= 450) "bricolage_regular" else if (peso <= 650) "bricolage_semibold" else "bricolage_extrabold", peso, false))
+        // las de Windows (las genéricas de Java salían todas iguales)
+        "sistema" -> FontFamily(SystemFont("Segoe UI", FontWeight(peso)))
+        "condensada" -> cache("cond$peso") { deWindows("bahnschrift.ttf", peso, FontVariation.Setting("wdth", 75f)) ?: FontFamily.SansSerif }
+        "serifa" -> FontFamily(SystemFont("Georgia", FontWeight(peso)))
+        "mono" -> FontFamily(SystemFont("Consolas", FontWeight(peso)))
+        "manuscrita" -> FontFamily(SystemFont("Segoe Script", FontWeight(peso)))
+        "informal" -> FontFamily(SystemFont("Comic Sans MS", FontWeight(peso)))
+        else -> FontFamily(f("intertight", peso))
+    }
+}
+
+/** El selector de archivos de Windows para añadir un tipo de letra: devuelve cómo abrirlo. */
+@Composable
+fun rememberElegirFuente(alElegir: (nombre: String, datos: ByteArray) -> Unit): () -> Unit {
+    val accion by rememberUpdatedState(alElegir)
+    return remember {
+        {
+            val c = javax.swing.JFileChooser(File(System.getProperty("user.home"), "Downloads")).apply {
+                dialogTitle = "Añadir un tipo de letra"
+                fileFilter = javax.swing.filechooser.FileNameExtensionFilter("Tipos de letra (.ttf, .otf)", "ttf", "otf")
+            }
+            if (c.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
+                runCatching { c.selectedFile.readBytes() }.getOrNull()?.let { accion(c.selectedFile.name, it) }
+            }
+        }
+    }
+}
+
+/** El selector de archivos de Windows para tus datos de Spotify (el .zip o sus .json; uno o varios). */
+@Composable
+fun rememberElegirArchivos(alElegir: (List<Pair<String, () -> java.io.InputStream>>) -> Unit): () -> Unit {
+    val accion by rememberUpdatedState(alElegir)
+    return remember {
+        {
+            val c = javax.swing.JFileChooser(File(System.getProperty("user.home"), "Downloads")).apply {
+                dialogTitle = "Tus datos de Spotify"
+                isMultiSelectionEnabled = true
+                fileFilter = javax.swing.filechooser.FileNameExtensionFilter("Datos de Spotify (.zip, .json)", "zip", "json")
+            }
+            if (c.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
+                val elegidos = c.selectedFiles.takeIf { it.isNotEmpty() }?.toList() ?: listOfNotNull(c.selectedFile)
+                if (elegidos.isNotEmpty()) accion(elegidos.map { f -> f.name to { f.inputStream() } })
+            }
+        }
+    }
+}
+
+/** Lo que tienes copiado (para «Pegar»), si es texto. */
+fun textoCopiado(ctx: Contexto): String? = runCatching {
+    java.awt.Toolkit.getDefaultToolkit().systemClipboard.getData(java.awt.datatransfer.DataFlavor.stringFlavor) as? String
+}.getOrNull()?.takeIf { it.isNotBlank() }
+
+/** El dibujo del icono de Apolus elegido (los mismos vectores que el móvil). */
+@Composable
+fun IconoApolus(clave: String, modifier: Modifier = Modifier) {
+    val densidad = LocalDensity.current
+    val nombre = when (clave) {
+        "Lira" -> "lira"
+        "Sol" -> "sol"
+        "Laurel" -> "laurel"
+        "Sonora" -> "sonora"
+        else -> "frente"
+    }
+    val vector = remember(nombre) {
+        Fuentes::class.java.getResourceAsStream("/iconos/ic_apolus_$nombre.xml")!!.use { loadXmlImageVector(InputSource(it), densidad) }
+    }
+    Image(rememberVectorPainter(vector), "Apolus", modifier)
+}
+
+/** Los kbps de verdad: lo que ocupa el archivo entre lo que dura (en las de internet, lo que dijo YouTube). */
+fun kbpsReales(ctx: Contexto, c: Cancion): Int {
+    val f = (c.archivo ?: c.ruta)?.let { File(it) } ?: return c.kbps
+    if (c.kbps > 0) return c.kbps
+    return if (f.exists() && c.duracion > 0) (f.length() * 8 / c.duracion).toInt() else 0
+}
+
+/** Leer y preparar imágenes (las portadas), con Skia. */
+object Imagenes {
+    fun deArchivo(f: File, lado: Int): ImageBitmap? = runCatching { deBytes(f.readBytes(), lado) }.getOrNull()
+
+    fun deBytes(b: ByteArray, lado: Int): ImageBitmap? = runCatching { cuadrada(SkImage.makeFromEncoded(b), lado) }.getOrNull()
+
+    /** La portada de una canción de tu carpeta de Música: la que lleva dentro o, si no, la de su carpeta (cover.jpg…). */
+    fun deCancion(ctx: Contexto, c: Cancion, lado: Int): ImageBitmap? {
+        val f = File(c.ruta ?: return null)
+        com.nocheconfy.apolus.datos.Escaner.portada(f)?.let { b -> deBytes(b, lado)?.let { return it } }
+        val dir = f.parentFile ?: return null
+        val suelta = listOf("cover.jpg", "folder.jpg", "cover.png", "folder.png", "front.jpg", "AlbumArtSmall.jpg")
+            .map { File(dir, it) }.firstOrNull { it.exists() } ?: return null
+        return deArchivo(suelta, lado)
+    }
+
+    /** La misma imagen reducida a [lado]×[lado] (para sacarle los colores). */
+    fun escalar(img: ImageBitmap, lado: Int): ImageBitmap {
+        val s = SkImage.makeFromBitmap(img.asSkiaBitmap())
+        val sup = Surface.makeRasterN32Premul(lado, lado)
+        sup.canvas.drawImageRect(s, Rect.makeWH(s.width.toFloat(), s.height.toFloat()), Rect.makeWH(lado.toFloat(), lado.toFloat()),
+            SamplingMode.LINEAR, null, true)
+        return sup.makeImageSnapshot().toComposeImageBitmap()
+    }
+
+    private fun cuadrada(i: SkImage, t: Int): ImageBitmap {
+        val lado = minOf(i.width, i.height)
+        val fin = minOf(lado, t)
+        val sup = Surface.makeRasterN32Premul(fin, fin)
+        val x = (i.width - lado) / 2f
+        val y = (i.height - lado) / 2f
+        sup.canvas.drawImageRect(i, Rect.makeXYWH(x, y, lado.toFloat(), lado.toFloat()), Rect.makeWH(fin.toFloat(), fin.toFloat()),
+            SamplingMode.LINEAR, null, true)
+        return sup.makeImageSnapshot().toComposeImageBitmap()
+    }
+}
+
+/** El texto de la etiqueta del vinilo escrito en círculo alrededor de la portada, repetido hasta dar la vuelta entera. */
+@Composable
+fun AnilloEtiqueta(texto: String, modifier: Modifier) {
+    val medidor = rememberTextMeasurer(64)
+    val familia = remember { Fuentes.familia("inter", 500) }
+    Canvas(modifier) {
+        val r = size.minDimension / 2
+        val radio = r * 0.66f
+        val vuelta = (2 * PI * radio).toFloat()
+        var tam = r * 0.08f
+        fun estilo(t: Float) = TextStyle(fontFamily = familia, fontWeight = FontWeight.Medium, fontSize = (t / density).sp, color = Color(0xA6FFFFFF))
+        fun anchos(s: String, t: Float): FloatArray {
+            val e = estilo(t)
+            return FloatArray(s.length) { medidor.measure(s[it].toString(), e).size.width.toFloat() }
+        }
+        var base = texto.uppercase()
+        var unidad = "$base  ·  "
+        val hueco = { t: Float -> t * 0.22f }
+        fun largo(s: String, t: Float) = anchos(s, t).sum() + hueco(t) * s.length
+        if (largo(unidad, tam) > vuelta) {
+            tam = maxOf(r * 0.05f, tam * vuelta / largo(unidad, tam) * 0.98f)
+            while (largo("$base…  ·  ", tam) > vuelta && base.length > 4) base = base.dropLast(1)
+            unidad = if (base.length < texto.length) "${base.trimEnd()}…  ·  " else "$base  ·  "
+        }
+        val veces = (vuelta / largo(unidad, tam)).toInt().coerceAtLeast(1)
+        val todo = unidad.repeat(veces)
+        val a = anchos(todo, tam)
+        // el espacio que sobra se reparte entre las letras, para cerrar la vuelta justo
+        val separacion = hueco(tam) + (vuelta - a.sum() - hueco(tam) * todo.length).coerceAtLeast(0f) / todo.length
+        val e = estilo(tam)
+        var s = 0f
+        for (i in todo.indices) {
+            val ch = todo[i]
+            val medio = s + a[i] / 2
+            s += a[i] + separacion
+            if (ch == ' ') continue
+            val angulo = (medio / radio) * 180f / PI.toFloat()
+            val t = medidor.measure(ch.toString(), e)
+            // se dibuja arriba del todo y se gira a su sitio (la vuelta empieza a la derecha, como en el móvil)
+            rotate(angulo + 90f, center) {
+                drawText(t, topLeft = Offset(center.x - t.size.width / 2f, center.y - radio - t.firstBaseline))
+            }
+        }
+    }
+}
+
+private interface Usuario32 : com.sun.jna.Library {
+    fun SystemParametersInfoW(accion: Int, param: Int, valor: IntArray, ini: Int): Boolean
+}
+
+/** Windows con «Efectos de animación» apagado (Accesibilidad): solo fundidos, como en Elysium. */
+private val menosEnWindows: Boolean by lazy {
+    runCatching {
+        val v = IntArray(1) { 1 }
+        com.sun.jna.Native.load("user32", Usuario32::class.java).SystemParametersInfoW(0x1042, 0, v, 0) && v[0] == 0
+    }.getOrDefault(false)
+}
+
+@Composable
+fun menosMovimiento(): Boolean = menosEnWindows

@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- «Cascos» (2×2): la batería de tus auriculares Bluetooth, estilo «Mercurio» (el mismo cristal que el de Apolus).
+     Arriba los cascos cromados y si están conectados; abajo el porcentaje, el nombre y una barra. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/w_cristal"
+    android:padding="16dp">
+
+    <LinearLayout
+        android:id="@+id/c_tocar"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:layout_width="46dp"
+                android:layout_height="46dp"
+                android:contentDescription="@null"
+                android:scaleType="fitCenter"
+                android:src="@drawable/w_cascos" />
+
+            <TextView
+                android:id="@+id/c_estado"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:fontFamily="sans-serif"
+                android:gravity="end"
+                android:singleLine="true"
+                android:text="Cascos"
+                android:textColor="#8C8E96"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/c_nivel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="sans-serif-medium"
+            android:includeFontPadding="false"
+            android:singleLine="true"
+            android:text="—"
+            android:textColor="#E2E4EA"
+            android:textSize="38sp" />
+
+        <TextView
+            android:id="@+id/c_nombre"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:ellipsize="end"
+            android:fontFamily="sans-serif"
+            android:singleLine="true"
+            android:text="Conecta tus cascos"
+            android:textColor="#8C8E96"
+            android:textSize="13sp" />
+
+        <ProgressBar
+            android:id="@+id/c_barra"
+            style="@android:style/Widget.ProgressBar.Horizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:layout_marginTop="9dp"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/w_progreso" />
+    </LinearLayout>
+</FrameLayout>
