@@ -38,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.collectAsState
@@ -86,6 +87,12 @@ sealed interface Pagina {
     data class AlbumDeRed(val album: com.nocheconfy.apolus.red.AlbumRed) : Pagina
     /** Los vídeos públicos de un canal de YouTube, en la versión personal. */
     data class CanalDeRed(val url: String, val nombre: String) : Pagina
+    /** La página de un artista (foto, populares, álbumes, vídeos y lo tuyo), en la versión personal. */
+    data class ArtistaDeRed(val artista: com.nocheconfy.apolus.red.ArtistaRed) : Pagina
+    /** tu código, añadir amigos, solicitudes y lo que escucha cada uno */
+    data object Amigos : Pagina
+    /** un amigo: lo que suena, a quién más escucha, lo que más pone */
+    data class Amigo(val id: String) : Pagina
 }
 
 class Navegacion {
@@ -96,7 +103,8 @@ class Navegacion {
     /** El panel «Personalizar» de la letra, abierto. */
     var personalizar by mutableStateOf(false)
     /** En el PC: el panel «Sonando» de la derecha. */
-    var panelSonando by mutableStateOf(true)
+    // en el PC, abierto; en la tablet, cerrado hasta que lo abras (el contenido se queda más ancho)
+    var panelSonando by mutableStateOf(!Tactil.si)
 
     fun abrir(p: Pagina) { pila += p }
     fun ir(s: Seccion) { pila.clear(); seccion = s }
@@ -155,7 +163,9 @@ val RellenoAbajo: androidx.compose.ui.unit.Dp
 
 /** La app, con un solo reloj para las auras (ver [RelojAura]). */
 @Composable
-fun App(nav: Navegacion) = RelojAura { AppDentro(nav) }
+fun App(nav: Navegacion) = RelojAura {
+    androidx.compose.runtime.CompositionLocalProvider(LocalNav provides nav) { AppDentro(nav) }
+}
 
 @Composable
 private fun AppDentro(nav: Navegacion) {
@@ -169,6 +179,34 @@ private fun AppDentro(nav: Navegacion) {
         }
     }
 
+    // el acento «De la portada»: el color de lo que suena (uno por canción, sin animar: lo lee toda la app)
+    if (com.nocheconfy.apolus.datos.Op.acento.v == "portada") {
+        val ctx = com.nocheconfy.apolus.plataforma.LocalContexto.current
+        val c = estado.cancion
+        LaunchedEffect(c?.id) {
+            val crudo = c?.let { com.nocheconfy.apolus.datos.Portadas.color(ctx, it) } ?: return@LaunchedEffect
+            TintePortada.luz = luzDe(Color(crudo))
+        }
+    }
+
+    // las listas traídas de Spotify antes de la 0.17 aún no tienen su carátula: se le pone (una vez, en cuanto se leen)
+    val ctxApp = com.nocheconfy.apolus.plataforma.LocalContexto.current
+    LaunchedEffect(Unit) {
+        com.nocheconfy.apolus.datos.AspectoListas.cargar(ctxApp)
+        com.nocheconfy.apolus.datos.Mezclas.cargar(ctxApp)
+        val todas = com.nocheconfy.apolus.datos.Mezclas.mezclas.first { l -> l.any { it.tipo == "spotify" } }
+        com.nocheconfy.apolus.datos.AspectoListas.completarSpotify(todas)
+    }
+
+    // desde un aviso de Amigos (te piden amistad, te han aceptado): a Amigos
+    LaunchedEffect(AmigosEntrante.abrir) {
+        if (AmigosEntrante.abrir) {
+            AmigosEntrante.abrir = false
+            nav.reproductor = false
+            if (nav.pila.lastOrNull() != Pagina.Amigos) nav.abrir(Pagina.Amigos)
+        }
+    }
+
     Atras(enabled = nav.reproductor || nav.pila.isNotEmpty() || nav.seccion != Seccion.Inicio) {
         when {
             nav.reproductor && nav.vista != Vista.Reproductor -> nav.vista = Vista.Reproductor
@@ -178,8 +216,10 @@ private fun AppDentro(nav: Navegacion) {
         }
     }
 
-    // en el PC con la ventana ancha: barra lateral, paneles y barra de reproducción abajo (como Spotify)
-    if (Dispositivo.escritorio && pantalla().ancho >= 900) {
+    // en el PC con la ventana ancha, y en la tablet (de pie o tumbada): barra lateral (o riel), paneles y barra de
+    // reproducción abajo, como Spotify. En el móvil tumbado, no (es ancho pero bajito).
+    val p = pantalla()
+    if (if (Tactil.si) minOf(p.ancho, p.alto) >= 600 else p.ancho >= 900) {
         Box(Modifier.fillMaxSize()) {
             Escritorio(nav, estado) { Contenido(nav, estado) }
             CapaEnlace(nav)
@@ -278,15 +318,15 @@ private fun BarraSecciones(nav: Navegacion, haze: HazeState) {
             val peso by animateFloatAsState(if (activa) 1.8f else 1f, spring(dampingRatio = 0.8f, stiffness = 500f), label = "peso")
             Row(
                 Modifier.weight(peso).height(50.dp).clip(RoundedCornerShape(25.dp))
-                    .background(if (activa) Color.White.copy(alpha = 0.93f) else Color.Transparent)
+                    .background(if (activa) A.Acento.copy(alpha = 0.95f) else Color.Transparent)
                     .clickable { if (activa) nav.pila.clear() else nav.ir(s) },
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(iconoDe(s), s.nombre, Modifier.size(if (activa) 20.dp else 22.dp), tint = if (activa) Color.Black else A.Texto)
+                Icon(iconoDe(s), s.nombre, Modifier.size(if (activa) 20.dp else 22.dp), tint = if (activa) A.SobreAcento else A.Texto)
                 AnimatedVisibility(activa) {
                     Row {
                         Box(Modifier.width(8.dp))
-                        Text(s.nombre, style = cuerpo(14, Color.Black, FontWeight.SemiBold), maxLines = 1)
+                        Text(s.nombre, style = cuerpo(14, A.SobreAcento, FontWeight.SemiBold), maxLines = 1)
                     }
                 }
             }
@@ -317,6 +357,9 @@ fun Contenido(nav: Navegacion, estado: EstadoMusica) {
             is Pagina.Ajuste -> AjustePantalla(d.sub, nav)
             is Pagina.AlbumDeRed -> AlbumRedPantalla(d, nav, estado)
             is Pagina.CanalDeRed -> CanalRedPantalla(d, nav, estado)
+            is Pagina.ArtistaDeRed -> ArtistaRedPantalla(d, nav, estado)
+            Pagina.Amigos -> AmigosPantalla(nav)
+            is Pagina.Amigo -> AmigoPantalla(d, nav, estado)
             Pagina.Ondas -> OndasPantalla(nav)
             Pagina.Sonido -> SonidoPantalla(nav)
             Pagina.Spotify -> SpotifyPantalla(nav)
@@ -359,7 +402,7 @@ private fun BarraTablet(nav: Navegacion, estado: EstadoMusica, haze: HazeState, 
                     .background(if (activa) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                     .clickable { if (activa) nav.pila.clear() else nav.ir(sec) },
                 contentAlignment = Alignment.Center,
-            ) { Icon(iconoDe(sec), sec.nombre, Modifier.size(24.dp), tint = A.Texto) }
+            ) { Icon(iconoDe(sec), sec.nombre, Modifier.size(24.dp), tint = if (activa) A.Acento else A.Texto) }
         }
         if (c != null) {
             Box(Modifier.padding(horizontal = 12.dp).size(1.dp, 34.dp).background(Color.White.copy(alpha = 0.14f)))

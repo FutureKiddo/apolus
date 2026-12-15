@@ -147,7 +147,7 @@ fun Modifier.pulsable(
 /** El círculo de play/pausa: el icono se transforma en el otro, se hunde al pulsarlo y crece con el ratón encima. */
 @Composable
 fun BotonPlay(
-    sonando: Boolean, tam: Dp, modifier: Modifier = Modifier, fondo: Color = Color.White, color: Color = Color.Black,
+    sonando: Boolean, tam: Dp, modifier: Modifier = Modifier, fondo: Color = A.Acento, color: Color = A.SobreAcento,
     alTocar: () -> Unit,
 ) {
     Box(

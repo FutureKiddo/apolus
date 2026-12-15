@@ -685,9 +685,10 @@ private fun ComportamientoPantalla(nav: Navegacion) {
 
 // ---------------------------------------------------------------- Personalización
 
-val ICONOS_APP = listOf("Laurel" to "Laurel", "SolPlay" to "Sol y play", "Lira" to "Lira", "Sol" to "Sol", "Sonora" to "A sonora")
+val ICONOS_APP = listOf("Cromo" to "Cromo", "Laurel" to "Laurel", "SolPlay" to "Sol y play", "Lira" to "Lira", "Sol" to "Sol", "Sonora" to "A sonora")
 
 fun dibujoIcono(clave: String): Int = when (clave) {
+    "Cromo" -> R.drawable.ic_apolus_cromo
     "Lira" -> R.drawable.ic_apolus_lira
     "Sol" -> R.drawable.ic_apolus_sol
     "Laurel" -> R.drawable.ic_apolus_laurel
@@ -704,7 +705,7 @@ fun IconoApp(clave: String, lado: Dp, modifier: Modifier = Modifier) {
 }
 
 /** Cambia el icono de la pantalla de inicio (se enciende el nuevo y se apagan los demás). */
-private fun ponerIcono(ctx: Context, clave: String) {
+fun ponerIcono(ctx: Context, clave: String) {
     val pm = ctx.packageManager
     fun comp(k: String) = ComponentName(ctx.packageName, "com.nocheconfy.apolus.Icono$k")
     pm.setComponentEnabledSetting(comp(clave), PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP)
@@ -750,6 +751,9 @@ private fun PersonalizacionPantalla(nav: Navegacion) {
                 }
             }
         }
+        item { Separador() }
+        // el acento (oro, plata, blanco…)
+        item { BloqueAcento(Bloque) }
         item { Separador() }
         // bordes de portada
         item {

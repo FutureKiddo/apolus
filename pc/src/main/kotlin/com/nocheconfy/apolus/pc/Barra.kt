@@ -48,6 +48,31 @@ import com.nocheconfy.apolus.ui.IconoApp
 import com.nocheconfy.apolus.ui.Navegacion
 import com.nocheconfy.apolus.ui.Seccion
 import com.nocheconfy.apolus.ui.cuerpo
+import com.nocheconfy.apolus.ui.Busqueda
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 
 @Composable
 fun BarraTitulo(nav: Navegacion, estado: WindowState, alMinimizar: () -> Unit, alCerrar: () -> Unit) {
@@ -63,18 +88,8 @@ fun BarraTitulo(nav: Navegacion, estado: WindowState, alMinimizar: () -> Unit, a
             Spacer(Modifier.width(6.dp))
             Redondo(Ic.Casa, "Inicio", true, Modifier.pulsable("inicio")) { nav.reproductor = false; nav.ir(Seccion.Inicio) }
         }
-        // el centro: el buscador (lleva a Buscar)
-        val encima = remember { MutableInteractionSource() }
-        val hover by encima.collectIsHoveredAsState()
-        Row(
-            Modifier.align(Alignment.Center).width(anchoBuscador).height(34.dp).pulsable("buscar")
-                .clip(CircleShape).background(if (hover) Color(0xFF2A2A2E) else Color(0xFF1F1F22)).hoverable(encima)
-                .clickable { nav.reproductor = false; nav.ir(Seccion.Buscar) }.padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Ic.Lupa, null, Modifier.size(16.dp), tint = A.Suave)
-            Text("¿Qué quieres escuchar?", style = cuerpo(14, A.Tenue), modifier = Modifier.padding(start = 10.dp), maxLines = 1)
-        }
+        // el centro: el buscador de verdad (escribes aquí y se ve en Buscar; Ctrl + L lo enfoca)
+        BuscadorArriba(nav, Modifier.align(Alignment.Center).width(anchoBuscador).height(36.dp).pulsable("buscar"))
         // derecha: minimizar, maximizar y cerrar
         Row(Modifier.align(Alignment.CenterEnd).fillMaxHeight()) {
             BotonVentana(Modifier.pulsable("min"), { alMinimizar() }) { c ->
@@ -103,6 +118,110 @@ fun BarraTitulo(nav: Navegacion, estado: WindowState, alMinimizar: () -> Unit, a
         }
     }
 }
+
+/** Para enfocar el buscador de arriba desde el teclado (Ctrl + L). */
+internal object FocoBuscador {
+    val foco = FocusRequester()
+    fun pedir() { runCatching { foco.requestFocus() } }
+}
+
+/**
+ * El buscador de la barra de arriba (como el de Spotify): al entrar en él se va a Buscar, lo que escribes busca en tu PC
+ * al momento e Intro busca en internet. Vacío y con el cursor dentro, debajo salen tus búsquedas recientes.
+ */
+@Composable
+private fun BuscadorArriba(nav: Navegacion, modifier: Modifier) {
+    DisposableEffect(Unit) {
+        Busqueda.arriba = true
+        onDispose { Busqueda.arriba = false }
+    }
+    var enfocado by remember { mutableStateOf(false) }
+    var sobreLista by remember { mutableStateOf(false) }
+    val encima = remember { MutableInteractionSource() }
+    val hover by encima.collectIsHoveredAsState()
+    val texto = Busqueda.texto
+    fun aBuscar() {
+        nav.reproductor = false
+        if (nav.seccion != Seccion.Buscar || nav.pila.isNotEmpty()) nav.ir(Seccion.Buscar)
+    }
+    fun buscar(q: String) {
+        Busqueda.buscar(q)
+        aBuscar()
+    }
+    Box(modifier) {
+        Row(
+            Modifier.fillMaxSize().clip(CircleShape)
+                .background(if (enfocado) Color(0xFF2A2A2E) else if (hover) Color(0xFF242428) else Color(0xFF1F1F22))
+                .border(1.5.dp, if (enfocado) Color.White.copy(alpha = 0.85f) else Color.Transparent, CircleShape)
+                .hoverable(encima).padding(start = 14.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Ic.Lupa, null, Modifier.size(17.dp), tint = if (enfocado) A.Texto else A.Suave)
+            Box(Modifier.weight(1f).padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+                if (texto.isEmpty()) Text("¿Qué quieres escuchar?", style = cuerpo(14, A.Tenue), maxLines = 1)
+                BasicTextField(
+                    texto,
+                    { t ->
+                        Busqueda.texto = t
+                        if (t.isBlank()) Busqueda.buscado = ""
+                        aBuscar()
+                    },
+                    Modifier.fillMaxWidth().focusRequester(FocoBuscador.foco)
+                        .onFocusChanged { f -> enfocado = f.isFocused; if (f.isFocused) aBuscar() }
+                        .onPreviewKeyEvent { e ->
+                            if (e.type != KeyEventType.KeyDown) false
+                            else if (e.key == Key.Enter || e.key == Key.NumPadEnter) { if (Busqueda.texto.isNotBlank()) buscar(Busqueda.texto); true }
+                            else false
+                        },
+                    singleLine = true, textStyle = cuerpo(14, A.Texto), cursorBrush = SolidColor(A.Texto),
+                )
+            }
+            if (texto.isNotEmpty()) Box(
+                Modifier.size(26.dp).clip(CircleShape).clickable { Busqueda.texto = ""; Busqueda.buscado = "" },
+                contentAlignment = Alignment.Center,
+            ) { Icon(Ic.Cerrar, "Borrar", Modifier.size(14.dp), tint = A.Suave) }
+            else if (!enfocado) Row(Modifier.padding(end = 6.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                // el atajo, como una tecla
+                for (t in listOf("Ctrl", "L")) Text(t, style = cuerpo(11, A.Tenue, FontWeight.SemiBold),
+                    modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(Color.White.copy(alpha = 0.07f)).padding(horizontal = 6.dp, vertical = 2.dp))
+            }
+        }
+        // las búsquedas recientes, debajo (vacío y con el cursor dentro)
+        val recientes = Busqueda.recientes
+        if ((enfocado || sobreLista) && texto.isBlank() && recientes.isNotEmpty()) {
+            Popup(alignment = Alignment.TopCenter, offset = IntOffset(0, with(LocalDensity.current) { 42.dp.roundToPx() }),
+                properties = PopupProperties(focusable = false)) {
+                val sobre = remember { MutableInteractionSource() }
+                val h by sobre.collectIsHoveredAsState()
+                LaunchedEffect(h) { sobreLista = h }
+                Column(
+                    Modifier.width(maxOf(anchoMinimoLista, 300.dp)).hoverable(sobre).shadow(24.dp, RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(14.dp)).background(Color(0xFF1E1E21)).padding(vertical = 8.dp),
+                ) {
+                    Text("Búsquedas recientes", style = cuerpo(13, A.Rotulo, FontWeight.SemiBold), modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                    for (q in recientes.take(8)) {
+                        val e2 = remember { MutableInteractionSource() }
+                        val h2 by e2.collectIsHoveredAsState()
+                        Row(
+                            Modifier.fillMaxWidth().background(if (h2) Color.White.copy(alpha = 0.06f) else Color.Transparent).hoverable(e2)
+                                .clickable { sobreLista = false; buscar(q) }.padding(horizontal = 16.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Ic.Historial, null, Modifier.size(17.dp), tint = A.Suave)
+                            Text(q, style = cuerpo(14, A.Texto), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+                            Box(Modifier.size(24.dp).clip(CircleShape).clickable { Busqueda.olvidar(q) }, contentAlignment = Alignment.Center) {
+                                Icon(Ic.Cerrar, "Quitar", Modifier.size(12.dp), tint = A.Tenue)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val anchoMinimoLista = 300.dp
 
 @Composable
 private fun Redondo(icono: ImageVector, nombre: String, activo: Boolean, modifier: Modifier, alTocar: () -> Unit) {

@@ -20,8 +20,8 @@ android {
         applicationId = "com.nocheconfy.apolus"
         minSdk = 29
         targetSdk = 36
-        versionCode = 21
-        versionName = "0.12.3"
+        versionCode = 26
+        versionName = "0.17.0"
     }
 
     // Dos versiones de la misma app:
@@ -64,6 +64,8 @@ android {
     // el código que comparten el móvil y el PC (comun/src) y lo de internet de la versión personal (también en el PC)
     sourceSets {
         getByName("main").java.srcDir("../comun/src")
+        // la clave del servidor de amigos (no está en el repositorio: sin ella, los amigos salen apagados)
+        getByName("main").java.srcDir(if (file("../comun/claves").exists()) "../comun/claves" else "../comun/claves-ejemplo")
         getByName("personal").java.srcDir("../comun/red-personal")
     }
 
@@ -104,6 +106,8 @@ dependencies {
     implementation("androidx.media3:media3-session:$media3")
     // el cristal esmerilado (desenfoque de lo que hay detrás), gratis y abierto
     implementation("dev.chrisbanes.haze:haze-android:1.6.10")
+    // mirar de vez en cuando (con Apolus cerrado) si alguien te ha pedido amistad, para avisarte
+    implementation("androidx.work:work-runtime-ktx:2.11.2")
     // internet, solo en la versión personal: buscar y sacar el audio de YouTube Music (libre, GPL; no se publica)
     "personalImplementation"("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
 

@@ -52,7 +52,9 @@ object Spotify {
     }
 
     /** Una lista de Spotify (de un enlace o de tus datos). [cortada]: Spotify solo enseñó las 100 primeras. */
-    data class Lista(val nombre: String, val autor: String, val pistas: List<Pista>, val uri: String, val cortada: Boolean = false)
+    data class Lista(val nombre: String, val autor: String, val pistas: List<Pista>, val uri: String, val cortada: Boolean = false,
+                     /** su carátula en Spotify (la propia, si la tiene) */
+                     val portada: String? = null)
 
     /** Lo escuchado de una canción, todo sumado ([porAnio]: las veces de cada año). Una «vez» = 30 s o más, como Spotify. */
     class Oida(val pista: Pista) {
@@ -385,6 +387,11 @@ object Spotify {
                         return@withLock null to (e.message ?: "No he podido leer esa lista")
                     }
                     val (m, dicho) = hacerLista(ctx, l.nombre, l.uri, l.pistas)
+                    // su carátula de Spotify, como icono y banner de la lista
+                    if (m != null && l.portada != null) {
+                        AspectoListas.cargar(ctx)
+                        AspectoListas.poner(m.id, AspectoListas.Aspecto(banner = "url:${l.portada}", icono = "url:${l.portada}"))
+                    }
                     m to if (m != null && l.cortada) "$dicho · Spotify solo enseña las 100 primeras" else dicho
                 } finally {
                     _tarea.value = null

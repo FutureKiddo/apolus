@@ -97,6 +97,8 @@ class Servicio : MediaSessionService() {
         Escuchas.cargar(this)
         com.nocheconfy.apolus.datos.EnRed.cargar(this)
         com.nocheconfy.apolus.sonido.Laboratorio.cargar(this)
+        // tus amigos ven lo que suena (si lo compartes): se avisa en cada cambio, abajo en el oyente
+        com.nocheconfy.apolus.amigos.Amigos.iniciar(applicationContext)
         // el sonido pasa también por el analizador (Espectro), para el visualizador y los fondos que bailan
         val conAnalizador = object : DefaultRenderersFactory(this) {
             override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): AudioSink =
@@ -132,6 +134,7 @@ class Servicio : MediaSessionService() {
                     reloj.removeCallbacks(tic)
                     guardarEstado()
                 }
+                avisarAmigos(exo)
             }
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
@@ -146,6 +149,7 @@ class Servicio : MediaSessionService() {
                 contada = false
                 if (exo.isPlaying) desde = SystemClock.elapsedRealtime()
                 guardarEstado()
+                avisarAmigos(exo)
             }
 
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -428,6 +432,12 @@ class Servicio : MediaSessionService() {
         }
     }
 
+    /** Lo que suena, para tus amigos (Amigos espera un poco y publica solo lo último). */
+    private fun avisarAmigos(p: Player) {
+        val c = if (actualId == NINGUNA) null else Biblioteca.cancion(actualId)
+        com.nocheconfy.apolus.amigos.Amigos.alSonar(c, p.isPlaying, p.currentPosition)
+    }
+
     /** Apunta lo escuchado desde [desde]; a los 30 s de una canción, cuenta una escucha. */
     private fun cerrarTramo(p: Player) {
         if (desde <= 0 || actualId == NINGUNA) {
@@ -489,6 +499,8 @@ class Servicio : MediaSessionService() {
             release()
         }
         sesion = null
+        // lo que se está escribiendo en segundo plano (escuchas, diario)
+        com.nocheconfy.apolus.datos.Guardado.esperar(1500)
         super.onDestroy()
     }
 

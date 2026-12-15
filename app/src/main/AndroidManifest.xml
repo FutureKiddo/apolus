@@ -26,8 +26,8 @@
 
     <application
         android:allowBackup="true"
-        android:icon="@mipmap/ic_apolus_laurel"
-        android:roundIcon="@mipmap/ic_apolus_laurel"
+        android:icon="@mipmap/ic_apolus_cromo"
+        android:roundIcon="@mipmap/ic_apolus_cromo"
         android:label="Apolus"
         android:supportsRtl="false"
         android:usesCleartextTraffic="true"
@@ -39,7 +39,7 @@
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- Los cinco iconos de la app (Ajustes › Personalización): solo uno está encendido a la vez -->
+        <!-- Los seis iconos de la app (Ajustes › Personalización): solo uno está encendido a la vez -->
         <activity-alias
             android:name=".IconoSolPlay"
             android:enabled="false"
@@ -77,8 +77,20 @@
             </intent-filter>
         </activity-alias>
         <activity-alias
-            android:name=".IconoLaurel"
+            android:name=".IconoCromo"
             android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_apolus_cromo"
+            android:roundIcon="@mipmap/ic_apolus_cromo"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".IconoLaurel"
+            android:enabled="false"
             android:exported="true"
             android:icon="@mipmap/ic_apolus_laurel"
             android:roundIcon="@mipmap/ic_apolus_laurel"

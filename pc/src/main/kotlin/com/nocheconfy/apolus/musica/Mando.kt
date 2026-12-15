@@ -307,7 +307,8 @@ object Mando {
             val fs = fuente(sig)
             if (Sonoridad.ganancia(sig) == null) fs?.takeIf { !it.startsWith("http") }?.let { alcance.launch { Sonoridad.medir(sig, it) } }
             val v = sig.red
-            if (v != null && fs != null && ProxyRed.esSuya(fs)) alcance.launch(Dispatchers.IO) { runCatching { Red.audio(v, Op.redCalidad.v) } }
+            // (y su primer trozo ya bajado: al pasar a ella, ffmpeg lo tiene al momento)
+            if (v != null && fs != null && ProxyRed.esSuya(fs)) ProxyRed.preparar(v)
         }
         // la letra ajustada a tu versión, si dura distinto que la del disco
         SincroAuto.revisar(c)
@@ -379,12 +380,17 @@ object Mando {
         val j = JSONObject()
             .put("ids", ids).put("orden", JSONArray(orden)).put("pos", pos)
             .put("ms", posicion()).put("aleatorio", mezclar).put("repetir", modoRepetir).put("desde", desde)
-        runCatching {
+        // se escribe en segundo plano (cada 15 s, mientras bajas con la rueda); si se pide otra vez antes, va la última
+        estadoPorEscribir.set(j.toString())
+        com.nocheconfy.apolus.datos.Guardado.hacer("estado") {
+            val texto = estadoPorEscribir.getAndSet(null) ?: return@hacer
             val tmp = File(Contexto.app.filesDir, "estado.json.tmp")
-            tmp.writeText(j.toString())
+            tmp.writeText(texto)
             com.nocheconfy.apolus.datos.reemplazar(tmp, archivoEstado)
         }
     }
+
+    private val estadoPorEscribir = java.util.concurrent.atomic.AtomicReference<String?>(null)
 
     /** Al abrir: deja puesta (en pausa) la cola donde se quedó. */
     suspend fun restaurar() {
@@ -416,5 +422,7 @@ object Mando {
         cerrarTramo()
         guardar()
         motor.parar()
+        // lo que se está escribiendo en segundo plano (escuchas, diario, cola), antes de que se cierre del todo
+        com.nocheconfy.apolus.datos.Guardado.esperar()
     }
 }

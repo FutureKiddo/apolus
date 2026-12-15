@@ -79,6 +79,17 @@ fun TuPantalla(nav: Navegacion) {
                 BotonIcono(Ic.Ajustes, "Ajustes") { nav.abrir(Pagina.Ajustes) }
             }
         }
+        if (com.nocheconfy.apolus.amigos.Amigos.disponible) item {
+            val (detalle, nuevas) = detalleAmigosTu()
+            Box {
+                Fila(
+                    Ic.Amigos, A.Rosa, "Amigos", detalle,
+                    Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp).vidrio(RoundedCornerShape(24.dp)),
+                ) { nav.abrir(Pagina.Amigos) }
+                // solicitudes sin ver: un punto rosa en el icono
+                if (nuevas > 0) Box(Modifier.padding(start = 56.dp, top = 8.dp).size(12.dp).clip(RoundedCornerShape(6.dp)).background(A.Rosa))
+            }
+        }
         item {
             Fila(
                 Ic.Aparatos, A.Verde, "Tus aparatos", "Pasa la música entre tu móvil, tu tablet y tu PC",
@@ -131,7 +142,7 @@ fun TuPantalla(nav: Navegacion) {
                             crece.animateTo(1f, androidx.compose.animation.core.tween(700, easing = Salida))
                         }
                         Column(Modifier.entrada(8.dp).pulsable(hundir = 0.98f) {
-                            nav.abrir(Pagina.Lista("Artista", nombre, canciones.filter { it.artistaPrincipal == nombre }, circular = true))
+                            abrirArtista(nav, nombre, canciones.filter { it.artistaPrincipal == nombre })
                         }) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text("${i + 1}", style = titulo(17, A.Tenue), modifier = Modifier.width(24.dp))

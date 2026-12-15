@@ -2,6 +2,8 @@
 // Inter para el resto, iconos de trazo propios (sin emojis) y colores solo donde ayudan (ajustes).
 package com.nocheconfy.apolus.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -42,6 +44,52 @@ object A {
     val Turquesa = Color(0xFF2DD4BF)
     val Celeste = Color(0xFF38BDF8)
     val Indigo = Color(0xFF818CF8)
+
+    /**
+     * El acento (Ajustes › Personalización › Acento): por defecto el dorado del laurel. Va solo donde importa: el botón
+     * de reproducir, lo elegido, lo que suena y los rótulos. Se lee al pintar: al cambiarlo se repinta todo.
+     */
+    val Acento: Color
+        @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable
+        get() = LocalAcento.current ?: acentoDe(com.nocheconfy.apolus.datos.Op.acento.v)
+
+    /** El texto y los iconos que van encima del acento (en un botón dorado, casi negro con un poco de su color). */
+    val SobreAcento: Color
+        @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable
+        get() = sobreAcento(Acento)
+
+    /** Los rótulos pequeños de encima de cada sección: del acento (en blanco, grises, como siempre). */
+    val Rotulo: Color
+        @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable
+        get() = if (LocalAcento.current == null && com.nocheconfy.apolus.datos.Op.acento.v == "blanco") Tenue else Acento
+}
+
+/** Un acento propio para una parte de la pantalla (en la página de un álbum o un artista: el color de su portada). */
+val LocalAcento = androidx.compose.runtime.compositionLocalOf<Color?> { null }
+
+/** Los acentos que se pueden elegir. */
+val ACENTOS = listOf(
+    "oro" to "Oro", "plata" to "Plata", "blanco" to "Blanco", "verde" to "Verde", "rosa" to "Rosa", "azul" to "Azul",
+    "violeta" to "Violeta", "portada" to "De la portada",
+)
+
+fun acentoDe(clave: String): Color = when (clave) {
+    "plata" -> Color(0xFFD9DEE6)
+    "blanco" -> Color.White
+    "verde" -> Color(0xFF7EE2A8)
+    "rosa" -> Color(0xFFFF8FAB)
+    "azul" -> Color(0xFF8EC5FF)
+    "violeta" -> Color(0xFFC4AAFF)
+    "portada" -> TintePortada.luz
+    else -> Color(0xFFE9C46A)
+}
+
+fun sobreAcento(c: Color): Color =
+    if (c.red * 0.299f + c.green * 0.587f + c.blue * 0.114f > 0.55f) androidx.compose.ui.graphics.lerp(c, Color.Black, 0.88f) else Color.White
+
+/** El color de la portada de lo que suena, hecho luz (para el acento «De la portada»); lo pone App al cambiar de canción. */
+object TintePortada {
+    var luz by androidx.compose.runtime.mutableStateOf(Color(0xFFE9C46A))
 }
 
 val InterTight: FontFamily get() = Fuentes.interTight
@@ -89,6 +137,8 @@ object Ic {
     val Casa = icono("M4 11l8-7 8 7v8.5a.5.5 0 0 1-.5.5H15v-6H9v6H4.5a.5.5 0 0 1-.5-.5z")
     val Lupa = icono("M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-3.5-3.5")
     val Biblioteca = icono("M8 6a3 3 0 0 1 3-3h7a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7a3 3 0 0 1-3-3zM4 7v11a3 3 0 0 0 3 3h11M14.5 12.5V7.5l2.5-.8")
+    val Amigos = icono("M9 5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7zM2.5 20c1-3.6 3.6-5.5 6.5-5.5s5.5 1.9 6.5 5.5M15.5 5.3a3.4 3.4 0 0 1 0 6.4M18 14.9c1.8.8 3 2.4 3.5 5.1")
+    val Camara = icono("M4 8.5A2.5 2.5 0 0 1 6.5 6h1.8l1.4-2h4.6l1.4 2h1.8A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5zM12 9.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7z")
     val Persona = icono("M12 4a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM4 21c1.5-4 4.5-6 8-6s6.5 2 8 6")
     val Play = icono("M8 5.5v13l11-6.5z", relleno = true)
     val Pausa = icono("M6.5 5h4v14h-4zM13.5 5h4v14h-4z", relleno = true)
@@ -157,8 +207,15 @@ object Ic {
     val Globo = icono("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM3.5 9h17M3.5 15h17M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9M12 3c-2.4 2.5-3.6 5.5-3.6 9s1.2 6.5 3.6 9")
     val Rellenar = icono("M17 17L7 7M7 15V7h8")
     val Anadir = icono("M12 5v14M5 12h14")
+    val Menos = icono("M5 12h14")
     val Panel = icono("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM15 4v16")
     val Ampliar = icono("M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5")
+    /** salir de la pantalla completa (las esquinas hacia dentro) */
+    val Reducir = icono("M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5")
+    /** el temporizador («parar la música en…») */
+    val Luna = icono("M19.5 14.6A7.8 7.8 0 1 1 9.4 4.5a6.2 6.2 0 0 0 10.1 10.1z")
+    /** la carátula (un cuadro con su disco) */
+    val Caratula = icono("M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z")
     val Reintentar = icono("M20 12a8 8 0 1 1-2.4-5.7M20 4v4h-4")
 
     // las pestañas de «Personalizar»
@@ -176,4 +233,12 @@ object Ic {
     val Orbita = icono("M12 10a2 2 0 1 0 0 4a2 2 0 1 0 0-4zM19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.6 3.6v3.6H16")
     /** ondas que rebotan (la reverb) */
     val Eco = icono("M4 12h.01M8 8.5a5 5 0 0 1 0 7M12 5.5a9.5 9.5 0 0 1 0 13M16 3a13 13 0 0 1 0 18")
+
+    // los dibujos para el icono de una lista
+    val Rayo = icono("M13.5 3L5.5 13.2h5.6L10.2 21l8.3-10.6h-5.7z")
+    val Libro = icono("M4 5.5C6.8 4.3 9.6 4.4 12 6c2.4-1.6 5.2-1.7 8-.5v13c-2.8-1.2-5.6-1.1-8 .5-2.4-1.6-5.2-1.7-8-.5zM12 6v13")
+    val Estrella = icono("M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8L12 16.8l-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z")
+    val Llama = icono("M12 21c3.9 0 6.5-2.6 6.5-6.2 0-3.4-2.3-5.6-3.9-7.6-.4 1.9-1.4 3-2.6 3.6.2-3-1.1-5.6-3.5-7.3.3 3.4-1.5 5.3-3 7.3-1 1.3-1.9 2.6-1.9 4.3C3.6 18.6 7.6 21 12 21z")
+    val Pesa = icono("M3 9.5v5M6 7v10M18 7v10M21 9.5v5M6 12h12")
+    val Ola = icono("M2.5 15c2.2 0 2.2-2 4.4-2s2.2 2 4.4 2 2.2-2 4.4-2 2.2 2 4.4 2M2.5 10c2.2 0 2.2-2 4.4-2s2.2 2 4.4 2 2.2-2 4.4-2 2.2 2 4.4 2")
 }

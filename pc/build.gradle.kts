@@ -16,6 +16,8 @@ java {
 kotlin {
     compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 }
     sourceSets["main"].kotlin.srcDirs("src/main/kotlin", "../comun/src", "../comun/red-personal")
+    // la clave del servidor de amigos (no está en el repositorio: sin ella, los amigos salen apagados)
+    sourceSets["main"].kotlin.srcDir(if (file("../comun/claves").exists()) "../comun/claves" else "../comun/claves-ejemplo")
 }
 
 dependencies {
@@ -35,7 +37,9 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "com.nocheconfy.apolus.pc.MainKt"
-        jvmArgs += listOf("-Xmx512m", "-Dfile.encoding=UTF-8")
+        // ExplicitGCInvokesConcurrent: cuando alguien pide limpiar la memoria (System.gc(), p. ej. Java al quedarse sin
+        // memoria directa para las imágenes) se hace sin parar la ventana (antes, un parón de ~40 ms al bajar)
+        jvmArgs += listOf("-Xmx512m", "-Dfile.encoding=UTF-8", "-XX:+ExplicitGCInvokesConcurrent")
         nativeDistributions {
             // lo que va junto a Apolus.exe: el ayudante de la sesión multimedia de Windows (pc/sesion, ApolusSesion.exe)
             appResourcesRootDir.set(project.layout.projectDirectory.dir("recursos"))
@@ -45,7 +49,7 @@ compose.desktop {
                 "java.logging", "java.naming", "jdk.crypto.ec", "java.sql")
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Apolus"
-            packageVersion = "0.12.3"
+            packageVersion = "0.17.0"
             vendor = "Noche Confy"
             windows {
                 iconFile.set(project.file("icono.ico"))
