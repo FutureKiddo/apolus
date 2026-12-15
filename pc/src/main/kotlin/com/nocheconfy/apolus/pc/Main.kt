@@ -2,12 +2,15 @@
 // lo que sonaba; Esc (o el botón «atrás» del ratón) es el «atrás» del móvil y la barra espaciadora pausa.
 package com.nocheconfy.apolus.pc
 
+import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
@@ -30,6 +33,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
@@ -54,7 +58,7 @@ fun main(args: Array<String>) {
     // -Dclave=valor también en los argumentos (el Apolus.exe empaquetado no deja pasarlos a Java)
     for (a in args) if (a.startsWith("-D") && '=' in a) System.setProperty(a.substring(2).substringBefore('='), a.substringAfter('='))
     if (args.any { it.startsWith("--captura=") || it.startsWith("--prueba") || it.startsWith("--icono=") }) System.setProperty("apolus.prueba", "1")
-    if (args.any { it == "--prueba-marco" }) System.setProperty("apolus.mudo", "1")
+    if (args.any { it == "--prueba-marco" || it.startsWith("--prueba-fluidez=") }) System.setProperty("apolus.mudo", "1")
     // una sola copia: si Apolus ya está abierto (quizá en segundo plano, en los iconos ocultos), se enseña ese y ya
     if (System.getProperty("apolus.prueba") == null && System.getProperty("apolus.datos") == null && UnaSola.avisarALaOtra()) return
     val ctx = Contexto.app
@@ -68,25 +72,40 @@ fun main(args: Array<String>) {
     args.firstOrNull { it.startsWith("--prueba-sonido=") }?.let { return pruebaSonido(it.substringAfter('=')) }
     args.firstOrNull { it.startsWith("--prueba-letra=") }?.let { return pruebaLetra(it.substringAfter('=').toLong()) }
     args.firstOrNull { it.startsWith("--prueba-cambios") }?.let { return pruebaCambios(it.substringAfter('=', "5").toIntOrNull() ?: 5) }
+    args.firstOrNull { it.startsWith("--prueba-audio=") }?.let { return pruebaAudio(it.substringAfter('=')) }
+    args.firstOrNull { it.startsWith("--prueba-entera=") }?.let { return pruebaEntera(it.substringAfter('=')) }
     args.firstOrNull { it.startsWith("--prueba-enlace=") }?.let { return pruebaEnlace(it.substringAfter('=')) }
     args.firstOrNull { it.startsWith("--prueba-lab=") }?.let { return pruebaLab(it.substringAfter('=')) }
+    args.firstOrNull { it.startsWith("--prueba-amigos=") }?.let { return pruebaAmigos(it.substringAfter('=')) }
     Opciones.cargar(ctx)
     Escuchas.cargar(ctx)
     Sincronias.cargar(ctx)
     Favoritas.cargar(ctx)
     EnRed.cargar(ctx)
     Preferencias.cargar(ctx)
+    com.nocheconfy.apolus.datos.AspectoListas.cargar(ctx)
     com.nocheconfy.apolus.sonido.Laboratorio.cargar(ctx)
+    // tus amigos ven lo que suena aquí (si lo compartes)
+    com.nocheconfy.apolus.amigos.Amigos.iniciar(ctx)
+    com.nocheconfy.apolus.amigos.Amigos.seguir(com.nocheconfy.apolus.musica.Mando.estado) { com.nocheconfy.apolus.musica.Mando.posicion() }
     // «Apolus» para Windows: la barra de tareas lo junta con su acceso del menú Inicio (nombre e icono)
     runCatching { com.sun.jna.Native.load("shell32", Shell::class.java).SetCurrentProcessExplicitAppUserModelID(com.sun.jna.WString("Apolus")) }
     marcarAcceso(ctx)
-    val pruebaMarco = args.any { it == "--prueba-marco" }
+    // --prueba-fluidez=buscar,biblioteca,inicio: una ventana de verdad (fuera de la pantalla, sin coger el foco) que baja
+    // con la rueda por esas pantallas y mide cada cuánto sale un fotograma
+    val pruebaFluidez = args.firstOrNull { it.startsWith("--prueba-fluidez=") }?.substringAfter('=')
+    val pruebaMarco = args.any { it == "--prueba-marco" } || pruebaFluidez != null
     application {
-        val estado = rememberWindowState(size = DpSize(1280.dp, 820.dp), position = WindowPosition.PlatformDefault)
+        val estado = rememberWindowState(
+            size = DpSize(1400.dp, 860.dp).takeIf { pruebaFluidez != null } ?: DpSize(1280.dp, 820.dp),
+            position = if (pruebaFluidez != null) WindowPosition((-7000).dp, 60.dp) else WindowPosition.PlatformDefault,
+        )
         // segundo plano: cerrar la ventana la esconde y la música sigue, con Apolus en los iconos ocultos (Bandeja.kt)
         var abierta by remember { mutableStateOf(true) }
         var menu by remember { mutableStateOf<java.awt.Point?>(null) }
         val ventana = remember { java.util.concurrent.atomic.AtomicReference<java.awt.Window?>(null) }
+        // fuera de la ventana: F11 la necesita (y así sigue igual aunque la ventana se esconda)
+        val nav = remember { Navegacion() }
         val salir = { menu = null; Bandeja.quitar(); Mando.cerrar(); SesionWindows.cerrar(); exitApplication() }
         val mostrar = {
             menu = null
@@ -127,6 +146,15 @@ fun main(args: Array<String>) {
                 when {
                     e.type != KeyEventType.KeyDown -> false
                     e.key == Key.Escape -> Atrases.atras()
+                    // Ctrl + L: al buscador de arriba (como en Spotify)
+                    e.isCtrlPressed && e.key == Key.L -> { FocoBuscador.pedir(); true }
+                    // F11: el reproductor a pantalla completa (y otra vez, se sale)
+                    e.key == Key.F11 -> {
+                        val completa = com.nocheconfy.apolus.ui.PantallaCompleta
+                        if (completa.si) completa.si = false
+                        else if (Mando.estado.value.cancion != null) { nav.reproductor = true; completa.si = true }
+                        true
+                    }
                     else -> false
                 }
             },
@@ -140,7 +168,30 @@ fun main(args: Array<String>) {
                 tituloOscuro(window.windowHandle)
                 propia.value = Marco.enganchar(window.windowHandle)
             }
-            val nav = remember { Navegacion() }
+            // pantalla completa (el reproductor): la ventana tapa todo el monitor, sin su barra de arriba
+            val completa = com.nocheconfy.apolus.ui.PantallaCompleta.si
+            val antes = remember { mutableStateOf(androidx.compose.ui.window.WindowPlacement.Floating) }
+            LaunchedEffect(completa) {
+                Marco.pantallaCompleta(window.windowHandle, completa)
+                if (completa) {
+                    if (estado.placement != androidx.compose.ui.window.WindowPlacement.Fullscreen) antes.value = estado.placement
+                    // maximizada, Windows la «saca» unos píxeles por los lados: primero se suelta
+                    if (estado.placement == androidx.compose.ui.window.WindowPlacement.Maximized) {
+                        estado.placement = androidx.compose.ui.window.WindowPlacement.Floating
+                        kotlinx.coroutines.delay(60)
+                    }
+                    estado.placement = androidx.compose.ui.window.WindowPlacement.Fullscreen
+                } else if (estado.placement == androidx.compose.ui.window.WindowPlacement.Fullscreen) {
+                    estado.placement = antes.value
+                }
+            }
+            // si Windows la saca de la pantalla completa (Win + flecha…), el reproductor también sale
+            LaunchedEffect(estado.placement) {
+                if (estado.placement != androidx.compose.ui.window.WindowPlacement.Fullscreen && com.nocheconfy.apolus.ui.PantallaCompleta.si) {
+                    kotlinx.coroutines.delay(400)
+                    if (estado.placement != androidx.compose.ui.window.WindowPlacement.Fullscreen) com.nocheconfy.apolus.ui.PantallaCompleta.si = false
+                }
+            }
             LaunchedEffect(Unit) {
                 Biblioteca.cargar(ctx)
                 Mando.restaurar()
@@ -151,7 +202,7 @@ fun main(args: Array<String>) {
                     com.nocheconfy.apolus.enlace.Enlace.iniciar(ctx)
                 }
             }
-            if (pruebaMarco) LaunchedEffect(Unit) { probarMarco(window, estado) }
+            if (pruebaMarco) LaunchedEffect(Unit) { if (pruebaFluidez != null) probarFluidez(window, nav, pruebaFluidez) else probarMarco(window, estado, nav) }
             // el icono de Windows (menú Inicio, barra de tareas) = el elegido en Ajustes (ver IconoWindows)
             val claveIcono = com.nocheconfy.apolus.datos.Op.icono.v
             if (!pruebaMarco) LaunchedEffect(claveIcono) {
@@ -162,7 +213,7 @@ fun main(args: Array<String>) {
             // escondida (segundo plano), la interfaz se suelta entera: no gasta nada mientras solo suena la música; al volver
             // se monta otra vez en la misma página (nav se queda)
             if (abierta) androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().background(Color.Black)) {
-                if (propia.value) BarraTitulo(nav, estado, alMinimizar = { window.isMinimized = true }, alCerrar = cerrar)
+                if (propia.value && !completa) BarraTitulo(nav, estado, alMinimizar = { window.isMinimized = true }, alCerrar = cerrar)
                 androidx.compose.foundation.layout.Box(Modifier.weight(1f)) { App(nav) }
             }
             if (faltaFfmpeg) com.nocheconfy.apolus.ui.Confirmar(
@@ -185,6 +236,7 @@ private fun captura(dir: File, args: Array<String>) {
     dir.mkdirs()
     val ctx = Contexto.app
     Opciones.cargar(ctx); Escuchas.cargar(ctx); Sincronias.cargar(ctx); Favoritas.cargar(ctx); EnRed.cargar(ctx); Preferencias.cargar(ctx)
+    com.nocheconfy.apolus.datos.AspectoListas.cargar(ctx)
     com.nocheconfy.apolus.sonido.Laboratorio.cargar(ctx)
     // --lab=escenario,eq,8d,reverb,sonoridad,espacial,altavoces,escena:Concierto (en la copia de prueba)
     args.firstOrNull { it.startsWith("--lab=") }?.substringAfter('=')?.split(',')?.let { cosas ->
@@ -285,6 +337,10 @@ private fun captura(dir: File, args: Array<String>) {
             sp.hacer(ctx, que) { m, d -> contar(m, d); hecho.countDown() }
             hecho.await(300, java.util.concurrent.TimeUnit.SECONDS)
         }
+        // --portada-spotify=spotify:playlist:<id>: la carátula que tiene esa lista en Spotify (para probar que se encuentra)
+        args.firstOrNull { it.startsWith("--portada-spotify=") }?.let { a ->
+            println("portada-spotify: " + runBlocking { runCatching { com.nocheconfy.apolus.red.Red.portadaSpotify(a.substringAfter('=')) }.getOrElse { "fallo: ${it.message}" } })
+        }
         // --spotify-tarea: la barra de progreso, quieta (para verla en la captura)
         if ("--spotify-tarea" in args) sp.simularTarea(com.nocheconfy.apolus.datos.Spotify.Tarea("Buscando «Today’s Top Hits»", 34, 50))
         args.firstOrNull { it.startsWith("--spotify-lista=") }?.let { a ->
@@ -299,10 +355,15 @@ private fun captura(dir: File, args: Array<String>) {
     args.firstOrNull { it.startsWith("--enlace=") }?.let { a ->
         runBlocking(Dispatchers.Main) { com.nocheconfy.apolus.enlace.Enlace.simular(a.substringAfter('='), if (ancho >= 900) "pc" else "movil") }
     }
+    // --tablet: como en la tablet (con el dedo: riel de pie, botones grandes, sin volumen, filas que se deslizan)
+    if ("--tablet" in args) com.nocheconfy.apolus.ui.Tactil.si = true
     val vistas = args.firstOrNull { it.startsWith("--ver=") }?.substringAfter('=')?.split(',') ?: listOf("inicio")
     for (v in vistas) {
         val nav = Navegacion()
         com.nocheconfy.apolus.ui.PanelAparatos.abierto = false
+        com.nocheconfy.apolus.ui.PantallaCompleta.si = false
+        com.nocheconfy.apolus.ui.EscenarioAlAbrir.menu = false
+        com.nocheconfy.apolus.ui.EscenarioAlAbrir.temporizador = false
         when {
             v == "inicio" -> nav.seccion = Seccion.Inicio
             v.startsWith("buscar") -> {
@@ -316,6 +377,21 @@ private fun captura(dir: File, args: Array<String>) {
             v == "ajustes" -> nav.abrir(Pagina.Ajustes)
             v == "reproductor" -> { nav.vista = Vista.Reproductor; nav.reproductor = true }
             v == "letra" -> { nav.vista = Vista.Letra; nav.reproductor = true }
+            v == "cola" -> { nav.vista = Vista.Cola; nav.reproductor = true }
+            // --ver=completa:letra (el reproductor a pantalla completa; a los 3 s se esconden los mandos)
+            v.startsWith("completa:") -> {
+                nav.vista = when (v.substringAfter(':')) { "letra" -> Vista.Letra; "cola" -> Vista.Cola; else -> Vista.Reproductor }
+                nav.reproductor = true
+                com.nocheconfy.apolus.ui.PantallaCompleta.si = true
+            }
+            // --ver=menu-reproductor / menu-temporizador (el menú «⋯» del reproductor ancho)
+            v == "menu-reproductor" || v == "menu-temporizador" -> {
+                nav.vista = Vista.Letra; nav.reproductor = true
+                com.nocheconfy.apolus.ui.EscenarioAlAbrir.menu = true
+                com.nocheconfy.apolus.ui.EscenarioAlAbrir.temporizador = v == "menu-temporizador"
+            }
+            // --ver=sololetra (la letra sin la carátula al lado; se queda puesto en la copia de las pruebas)
+            v == "sololetra" -> { com.nocheconfy.apolus.datos.Op.soloLetra.poner(true); nav.vista = Vista.Letra; nav.reproductor = true }
             v == "estilos" -> { nav.vista = Vista.Estilos; nav.reproductor = true }
             v == "aparatos" -> com.nocheconfy.apolus.ui.PanelAparatos.abierto = true
             v == "aparatos-reproductor" -> { nav.vista = Vista.Reproductor; nav.reproductor = true; com.nocheconfy.apolus.ui.PanelAparatos.abierto = true }
@@ -336,20 +412,76 @@ private fun captura(dir: File, args: Array<String>) {
                 com.nocheconfy.apolus.ui.PanelAlAbrir.pestana = v.substringAfter(':', "3").toIntOrNull() ?: 3
                 nav.vista = Vista.Letra; nav.reproductor = true; nav.personalizar = true
             }
+            // --ver=amigos / amigos-nuevo / amigo:a1 (amigos de mentira, sin servidor)
+            v == "amigos" -> { com.nocheconfy.apolus.amigos.Amigos.simular(); fotosDePrueba(); nav.abrir(Pagina.Amigos) }
+            v == "amigos-nuevo" -> { com.nocheconfy.apolus.amigos.Amigos.simular(conPerfil = false); nav.abrir(Pagina.Amigos) }
+            v.startsWith("amigo:") -> { com.nocheconfy.apolus.amigos.Amigos.simular(); fotosDePrueba(); nav.abrir(Pagina.Amigo(v.substringAfter(':'))) }
+            v == "inicio-amigos" -> { com.nocheconfy.apolus.amigos.Amigos.simular(); fotosDePrueba(); nav.seccion = Seccion.Inicio }
+            v == "tu-amigos" -> { com.nocheconfy.apolus.amigos.Amigos.simular(); nav.seccion = Seccion.Tu }
+            // --ver=recortar:<ruta de una foto> (encuadrar esa foto, como al cambiar la tuya)
+            v.startsWith("recortar:") -> {
+                com.nocheconfy.apolus.amigos.Amigos.simular()
+                runCatching { com.nocheconfy.apolus.plataforma.Imagenes.foto(File(v.substringAfter(':')).readBytes(), 1600) }
+                    .onSuccess { com.nocheconfy.apolus.ui.FotoAlAbrir.img = it }.onFailure { println("recortar: ${it.message}") }
+            }
+            // --ver=artista:Milo J (su página, con lo de internet)
+            v.startsWith("artista:") -> nav.abrir(Pagina.ArtistaDeRed(com.nocheconfy.apolus.red.ArtistaRed("", v.substringAfter(':'), null)))
+            // --ver=album-red:<búsqueda> (el primer álbum de internet que salga)
+            v.startsWith("album-red:") -> runBlocking {
+                runCatching { com.nocheconfy.apolus.red.Red.buscar(v.substringAfter(':'), com.nocheconfy.apolus.red.TipoRed.Albumes).albumes.firstOrNull() }
+                    .getOrNull()?.let { nav.abrir(Pagina.AlbumDeRed(it)) } ?: println("album-red: nada")
+            }
             v.startsWith("album") -> {
                 val q = v.substringAfter(':', "")
                 Biblioteca.albumes(Biblioteca.canciones.value).firstOrNull { it.titulo.contains(q, true) }?.let {
                     nav.abrir(Pagina.Lista(it.artista, it.titulo, it.canciones))
                 }
             }
+            // --ver=lista:Olimpo / lista:Musas / lista:Eco (las de Apolus, con su banner)
+            v.startsWith("lista:") -> {
+                val t = v.substringAfter(':')
+                val canciones = when (t) {
+                    "Musas" -> Favoritas.datos.value.mapNotNull { Biblioteca.cancion(it) }
+                    "Eco" -> Escuchas.eco(Escuchas.datos.value, 40)
+                    else -> Escuchas.olimpo(cuantas = 50)
+                }
+                nav.abrir(Pagina.Lista(if (t == "Musas") "Tus favoritas" else "Tus más escuchadas", t, canciones))
+            }
+            // --ver=artista-local:<nombre> (su página con lo tuyo, sin internet)
+            v.startsWith("artista-local:") -> {
+                val n = v.substringAfter(':')
+                nav.abrir(Pagina.Lista("Artista", n, Biblioteca.canciones.value.filter { it.artistaPrincipal == n }, circular = true))
+            }
         }
         // todo en un solo hilo (el bucle de runBlocking): si los delay() de las animaciones vuelven desde otro hilo,
         // ImageComposeScene puede bloquearse (dos cerrojos cruzados entre el reloj de fotogramas y su repartidor)
         runBlocking {
             val hilo = coroutineContext[kotlin.coroutines.ContinuationInterceptor]!!
-            val escena = ImageComposeScene(ancho, alto, Density(1f), coroutineContext = hilo) { if (v == "menu-bandeja") ContenidoMenuBandeja({}, {}) else App(nav) }
+            val recorte = if (v.startsWith("recortar:")) com.nocheconfy.apolus.ui.FotoAlAbrir.img.also { com.nocheconfy.apolus.ui.FotoAlAbrir.img = null } else null
+            val escena = ImageComposeScene(ancho, alto, Density(1f), coroutineContext = hilo) {
+                when {
+                    v == "menu-bandeja" -> ContenidoMenuBandeja({}, {})
+                    // el diálogo no se pinta fuera de pantalla: su contenido, sobre el fondo
+                    recorte != null -> androidx.compose.foundation.layout.Box(
+                        androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF09090A)).padding(24.dp),
+                        contentAlignment = androidx.compose.ui.Alignment.Center,
+                    ) { com.nocheconfy.apolus.ui.EncuadreFoto(recorte, {}, {}) }
+                    // --ver=editor-lista:<clave> (cambiar el banner y el icono; el diálogo, sobre el fondo)
+                    v.startsWith("editor-lista:") -> androidx.compose.foundation.layout.Box(
+                        androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF09090A)).padding(24.dp),
+                        contentAlignment = androidx.compose.ui.Alignment.Center,
+                    ) {
+                        val clave = v.substringAfter(':')
+                        val dib = com.nocheconfy.apolus.ui.dibujoApolus(clave)
+                        com.nocheconfy.apolus.ui.ContenidoEditorLista(clave, "Olimpo", { m ->
+                            if (dib != null) com.nocheconfy.apolus.ui.MosaicoLista(dib.first, dib.second, m, com.nocheconfy.apolus.ui.esquinas(14))
+                        }) {}
+                    }
+                    else -> App(nav)
+                }
+            }
             var t = 0L
-            val espera = if (v.startsWith("buscar") || v == "letra") 9000 else 3500
+            val espera = if (v.startsWith("artista:")) 16000 else if (v.startsWith("buscar") || v == "letra" || v == "sololetra" || v.startsWith("menu-")) 9000 else 3500
             val inicio = System.currentTimeMillis()
             val fin = inicio + espera
             // --fotogramas=60,180,400: también guarda cómo está a esos milisegundos (para ver las animaciones de entrada)
@@ -383,14 +515,49 @@ private fun captura(dir: File, args: Array<String>) {
                 fotos.firstOrNull()?.let { ms ->
                     if (ya >= ms) {
                         fotos.removeAt(0)
-                        File(dir, v.replace(':', '-') + "-" + ms + ".png").writeBytes(img.encodeToData()!!.bytes)
+                        File(dir, nombreCaptura(v) + "-" + ms + ".png").writeBytes(img.encodeToData()!!.bytes)
                     }
                 }
                 t += 33_000_000
                 kotlinx.coroutines.delay(33)
             }
+            // --rueda=N: N golpes de rueda hacia abajo (uno cada 3 fotogramas) a media ventana, y lo que tarda cada
+            // fotograma en hacerse (composición + medidas + dibujo, en la CPU): quieto, mientras baja y al pararse
+            args.firstOrNull { it.startsWith("--rueda=") }?.substringAfter('=')?.toIntOrNull()?.let { golpes ->
+                val donde = androidx.compose.ui.geometry.Offset(ancho * 0.62f, alto * 0.55f)
+                val lienzo = java.awt.Canvas()
+                suspend fun medir(fotogramas: Int, golpe: (Int) -> Boolean): List<Long> {
+                    val tiempos = mutableListOf<Long>()
+                    for (f in 0 until fotogramas) {
+                        if (golpe(f)) {
+                            @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+                            escena.sendPointerEvent(
+                                androidx.compose.ui.input.pointer.PointerEventType.Scroll, donde,
+                                scrollDelta = androidx.compose.ui.geometry.Offset(0f, 1f),
+                                nativeEvent = java.awt.event.MouseWheelEvent(lienzo, java.awt.event.MouseEvent.MOUSE_WHEEL, System.currentTimeMillis(), 0,
+                                    donde.x.toInt(), donde.y.toInt(), 0, false, java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, 1),
+                            )
+                        }
+                        t += 16_666_667
+                        val t0 = System.nanoTime()
+                        escena.render(t)
+                        tiempos += (System.nanoTime() - t0) / 1000
+                        kotlinx.coroutines.yield()
+                    }
+                    return tiempos
+                }
+                fun resumen(n: String, l: List<Long>) {
+                    val s = l.sorted()
+                    println("rueda $v · $n: media ${l.average().toInt() / 1000.0} ms · p90 ${s[(s.size * 9) / 10] / 1000.0} ms · máx ${s.last() / 1000.0} ms · ${l.count { it > 16_667 }} de ${l.size} pasan de 16,7 ms")
+                }
+                resumen("quieto", medir(60) { false })
+                resumen("bajando", medir(golpes * 3) { it % 3 == 0 })
+                resumen("parándose", medir(60) { false })
+                File(dir, nombreCaptura(v) + "-rueda.png").writeBytes(escena.render(t).encodeToData()!!.bytes)
+            }
             val img = escena.render(t)
-            File(dir, v.replace(':', '-') + ".png").writeBytes(img.encodeToData()!!.bytes)
+            if (args.any { it.startsWith("--gesto=") }) println("gesto: suena «${Mando.estado.value.cancion?.titulo}» · página ${nav.pila.lastOrNull()?.let { it::class.simpleName + " " + (it as? Pagina.ArtistaDeRed)?.artista?.nombre.orEmpty() }}")
+            File(dir, nombreCaptura(v) + ".png").writeBytes(img.encodeToData()!!.bytes)
             escena.close()
         }
         println("captura: $v")
@@ -474,6 +641,74 @@ private fun pruebaCambios(veces: Int) {
         }
     }
     runBlocking(Dispatchers.Main) { Mando.cerrar() }
+    kotlin.system.exitProcess(0)
+}
+
+/**
+ * Baja entero el audio de YouTube de cada vídeo de [ids] como lo pide ProxyRed (trozos de 1 MB con «&range=») y dice
+ * qué contesta YouTube a cada trozo: para saber si corta a partir de algún punto.
+ */
+private fun pruebaAudio(ids: String) {
+    Opciones.cargar(Contexto.app)
+    for (v in ids.split(',').map { it.trim() }.filter { it.isNotEmpty() }) {
+        val t0 = System.currentTimeMillis()
+        val a = try {
+            com.nocheconfy.apolus.red.Red.audio(v, com.nocheconfy.apolus.datos.Op.redCalidad.v)
+        } catch (e: Exception) {
+            println("$v: no se pudo sacar el audio: ${e.message}"); continue
+        }
+        val cliente = Regex("""[?&]c=([A-Za-z_]+)""").find(a.url)?.groupValues?.get(1)
+        val itag = Regex("""[?&]itag=(\d+)""").find(a.url)?.groupValues?.get(1)
+        println("$v: ${a.mime} · ${a.kbps} kbps · ${a.tam} bytes · itag $itag · cliente $cliente · sacado en ${System.currentTimeMillis() - t0} ms")
+        var pos = 0L
+        var k = 0
+        while (a.tam <= 0 || pos < a.tam) {
+            val fin = if (a.tam > 0) minOf(a.tam - 1, pos + (1L shl 20) - 1) else pos + (1L shl 20) - 1
+            val t1 = System.currentTimeMillis()
+            val c = java.net.URL(a.url + "&range=$pos-$fin&rn=${k++}").openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 15_000; c.readTimeout = 20_000; c.setRequestProperty("User-Agent", a.agente)
+            val codigo = try { c.responseCode } catch (e: Exception) { println("   trozo $k ($pos-$fin): ${e.message}"); break }
+            if (codigo >= 400) { println("   trozo $k ($pos-$fin): HTTP $codigo a los ${System.currentTimeMillis() - t1} ms"); break }
+            val n = try { c.inputStream.use { it.readBytes().size } } catch (e: Exception) { println("   trozo $k ($pos-$fin): ${e.message}"); break }
+            println("   trozo $k ($pos-$fin): HTTP $codigo · $n bytes en ${System.currentTimeMillis() - t1} ms")
+            pos += n
+            if (n.toLong() < fin - (pos - n) + 1) { println("   dio menos de lo pedido"); break }
+        }
+        println("   total $pos de ${a.tam} bytes")
+    }
+    kotlin.system.exitProcess(0)
+}
+
+/**
+ * Toca enteras (sin sonido) las canciones de internet [ids] como en la app, con ProxyRed y ffmpeg, y apunta cada 5 s
+ * por dónde va: si se queda parada a medias, se ve aquí.
+ */
+private fun pruebaEntera(ids: String) {
+    System.setProperty("apolus.mudo", "1")
+    val ctx = Contexto.app
+    Opciones.cargar(ctx); Escuchas.cargar(ctx); EnRed.cargar(ctx)
+    runBlocking { Biblioteca.cargar(ctx) }
+    fun <T> enMain(f: () -> T): T = runBlocking(Dispatchers.Main) { f() }
+    for (v in ids.split(',').map { it.trim() }.filter { it.isNotEmpty() }) {
+        val c = EnRed.conocida(EnRed.idDe(v))
+        if (c == null) { println("$v: no está entre las canciones de internet conocidas"); continue }
+        println("${c.titulo} · ${c.artista} · dura ${c.duracion / 1000} s")
+        enMain { Mando.tocar(listOf(c), 0) }
+        val t0 = System.currentTimeMillis()
+        var ultimo = -1L
+        var quieta = 0
+        while (true) {
+            Thread.sleep(5000)
+            val p = enMain { Mando.posicion() }
+            val e = enMain { Mando.estado.value }
+            println("   ${(System.currentTimeMillis() - t0) / 1000} s reales → va por ${p / 1000} s${if (!e.sonando) " (no suena)" else ""}")
+            quieta = if (p == ultimo) quieta + 1 else 0
+            ultimo = p
+            if (quieta >= 4) { println("   SE HA QUEDADO PARADA en ${p / 1000} s"); break }
+            if (!e.sonando || e.cancion?.id != c.id) { println("   acabó a los ${p / 1000} s (${Mando.diagnostico()})"); break }
+        }
+    }
+    enMain { Mando.cerrar() }
     kotlin.system.exitProcess(0)
 }
 
@@ -696,7 +931,81 @@ private fun pruebaLimitador(ruta: String) {
 }
 
 /** Prueba la barra propia: abre la ventana sin quitarte el foco, mira qué hay en cada punto, hace capturas y se cierra. */
-private suspend fun probarMarco(w: androidx.compose.ui.awt.ComposeWindow, estado: androidx.compose.ui.window.WindowState) {
+/**
+ * La fluidez de verdad (con la tarjeta gráfica): en cada pantalla de [vistas], 1 s quieta y luego 14 golpes de rueda
+ * (uno cada 70 ms, como al girarla seguido); cuenta cada cuánto llega un fotograma. A 100 Hz deberían ser 10 ms.
+ */
+private suspend fun probarFluidez(w: androidx.compose.ui.awt.ComposeWindow, nav: Navegacion, vistas: String): Unit = kotlinx.coroutines.coroutineScope {
+    kotlinx.coroutines.delay(2500)
+    println("dibuja con ${w.renderApi} · pantalla ${w.graphicsConfiguration.device.displayMode.refreshRate} Hz")
+    fun resumen(v: String, n: String, l: List<Long>) {
+        if (l.isEmpty()) return println("fluidez $v · $n: sin fotogramas")
+        val s = l.sorted()
+        println("fluidez $v · $n: ${l.size} fotogramas · media ${"%.1f".format(l.average() / 1e6)} ms · p90 ${"%.1f".format(s[s.size * 9 / 10] / 1e6)} ms · " +
+            "máx ${"%.1f".format(s.last() / 1e6)} ms · ${l.count { it > 15_000_000 }} tardan más de 15 ms")
+    }
+    for (v in vistas.split(',')) {
+        when {
+            v == "buscar" -> nav.ir(Seccion.Buscar)
+            v == "biblioteca" -> nav.ir(Seccion.Biblioteca)
+            v == "tu" -> nav.ir(Seccion.Tu)
+            v.startsWith("artista:") -> { nav.ir(Seccion.Inicio); nav.abrir(Pagina.ArtistaDeRed(com.nocheconfy.apolus.red.ArtistaRed("", v.substringAfter(':'), null))) }
+            else -> nav.ir(Seccion.Inicio)
+        }
+        kotlinx.coroutines.delay(if (v.startsWith("artista:")) 12_000 else 5000)
+        val intervalos = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        val medir = this@coroutineScope.launch {
+            var antes = 0L
+            while (true) androidx.compose.runtime.withFrameNanos { t -> if (antes != 0L) intervalos += t - antes; antes = t }
+        }
+        kotlinx.coroutines.delay(1000)
+        val quieto = intervalos.toList(); intervalos.clear()
+        val raiz = w.contentPane
+        val x = (raiz.width * 0.6).toInt()
+        val y = (raiz.height * 0.55).toInt()
+        suspend fun rueda(veces: Int, hacia: Int): List<Long> {
+            intervalos.clear()
+            repeat(veces) {
+                javax.swing.SwingUtilities.invokeLater {
+                    val c = javax.swing.SwingUtilities.getDeepestComponentAt(raiz, x, y) ?: raiz
+                    val p = javax.swing.SwingUtilities.convertPoint(raiz, x, y, c)
+                    c.dispatchEvent(java.awt.event.MouseWheelEvent(c, java.awt.event.MouseEvent.MOUSE_WHEEL, System.currentTimeMillis(), 0, p.x, p.y,
+                        0, false, java.awt.event.MouseWheelEvent.WHEEL_UNIT_SCROLL, 3, hacia))
+                }
+                kotlinx.coroutines.delay(70)
+            }
+            kotlinx.coroutines.delay(700)
+            return intervalos.toList()
+        }
+        // tres pasadas: la primera vez que se ve cada cosa (se compone, se cargan portadas, Java aún «calienta») y
+        // luego por lo ya visto (subir) y otra vez abajo
+        val primera = rueda(14, 1)
+        val subiendo = rueda(14, -1)
+        val otraVez = rueda(14, 1)
+        // lo que pasa cada 15 s mientras suena música: se apunta lo escuchado y se recalculan Eco, Olimpo, tus artistas…
+        val tic = mutableListOf<Long>()
+        com.nocheconfy.apolus.datos.Escuchas.datos.value.keys.firstOrNull()?.let { id ->
+            repeat(3) {
+                kotlinx.coroutines.delay(300)
+                intervalos.clear()
+                com.nocheconfy.apolus.datos.Escuchas.sumar(id, 1000, false)
+                kotlinx.coroutines.delay(500)
+                tic += intervalos.toList()
+            }
+        }
+        medir.cancel()
+        resumen(v, "al apuntar lo escuchado (cada 15 s)", tic)
+        resumen(v, "quieta", quieto)
+        resumen(v, "1ª bajada", primera)
+        resumen(v, "subiendo", subiendo)
+        resumen(v, "2ª bajada", otraVez)
+        val img = java.awt.image.BufferedImage(raiz.width, raiz.height, java.awt.image.BufferedImage.TYPE_INT_RGB)
+        runCatching { javax.swing.SwingUtilities.invokeAndWait { raiz.paint(img.graphics) } }
+    }
+    kotlin.system.exitProcess(0)
+}
+
+private suspend fun probarMarco(w: androidx.compose.ui.awt.ComposeWindow, estado: androidx.compose.ui.window.WindowState, nav: Navegacion) {
     kotlinx.coroutines.delay(3000)
     val dir = File(System.getProperty("java.io.tmpdir"), "apolus-marco").apply { mkdirs() }
     val u = com.sun.jna.Native.load("user32", Golpe::class.java)
@@ -722,6 +1031,21 @@ private suspend fun probarMarco(w: androidx.compose.ui.awt.ComposeWindow, estado
     estado.placement = androidx.compose.ui.window.WindowPlacement.Maximized
     kotlinx.coroutines.delay(3000)
     probar("maximizada")
+    // la pantalla completa del reproductor (desde maximizada: al salir, vuelve a maximizada)
+    if (Mando.estado.value.cancion == null) Biblioteca.canciones.value.takeIf { it.isNotEmpty() }?.let { Mando.preparar(it.take(20)) }
+    kotlinx.coroutines.delay(500)
+    nav.vista = Vista.Letra
+    nav.reproductor = true
+    kotlinx.coroutines.delay(800)
+    com.nocheconfy.apolus.ui.PantallaCompleta.si = true
+    kotlinx.coroutines.delay(3000)
+    val pantalla = w.graphicsConfiguration.bounds
+    println("pantalla del monitor: $pantalla · colocación ${estado.placement}")
+    probar("completa")
+    com.nocheconfy.apolus.ui.PantallaCompleta.si = false
+    kotlinx.coroutines.delay(2500)
+    println("al salir: colocación ${estado.placement}")
+    probar("tras-completa")
     println("capturas en $dir")
     kotlin.system.exitProcess(0)
 }
@@ -757,4 +1081,88 @@ private fun instalarFfmpeg() {
             com.nocheconfy.apolus.ui.Avisos.decir(if (ok) "ffmpeg instalado: ya suena" else "No se pudo instalar ffmpeg (búscalo en winget: Gyan.FFmpeg)")
         }
     }.apply { isDaemon = true }.start()
+}
+
+/**
+ * Prueba los amigos contra el servidor de verdad, como un aparato más (con -Dapolus.datos=<carpeta vacía>, para que
+ * tenga su propia sesión): `--prueba-amigos=crear:Nombre,pedir:CODIGO,aceptar,sonar,ver,borrar` (en ese orden).
+ */
+/** El nombre del archivo de una captura (sin rutas dentro). */
+private fun nombreCaptura(v: String) = if (v.startsWith("recortar:")) "recortar" else v.replace(':', '-').replace('/', '-').replace('\\', '-')
+
+/** Para las capturas: portadas de tu biblioteca como fotos de los perfiles de mentira (tú, Hugo, Marcos y Álex). */
+private fun fotosDePrueba() {
+    val ctx = Contexto.app
+    val conPortada = Biblioteca.canciones.value.asSequence().filter { it.ruta != null }.distinctBy { it.albumId }
+        .mapNotNull { runCatching { com.nocheconfy.apolus.plataforma.Imagenes.deCancion(ctx, it, 320) }.getOrNull() }.take(4).toList()
+    for ((id, img) in listOf("yo", "a1", "a3", "p1").zip(conPortada)) com.nocheconfy.apolus.amigos.Fotos.simuladas[id] = img
+}
+
+private fun pruebaAmigos(orden: String) = runBlocking {
+    val ctx = Contexto.app
+    Opciones.cargar(ctx)
+    val a = com.nocheconfy.apolus.amigos.Amigos
+    a.iniciar(ctx)
+    runCatching { a.entrar() }.onFailure { println("amigos: entrar falló: ${it.message}") }
+    for (paso in orden.split(',')) {
+        val (que, dato) = paso.substringBefore(':') to paso.substringAfter(':', "")
+        try {
+            when (que) {
+                "crear" -> { a.crear(dato); println("amigos: perfil ${a.perfil.value}") }
+                "pedir" -> println("amigos: pedir → " + a.pedir(dato))
+                "aceptar" -> {
+                    a.refrescar()
+                    for (s in a.lista.value.pedidas) { a.responder(s.id, true); println("amigos: aceptada ${s.nombre}") }
+                }
+                "sonar" -> {
+                    val c = com.nocheconfy.apolus.datos.Cancion(
+                        id = com.nocheconfy.apolus.datos.EnRed.idDe("dQw4w9WgXcQ"), titulo = "M.A.I", artista = "Milo J", album = "", albumId = 1,
+                        duracion = 185_000, carpeta = "Internet", anadida = 0, pista = 0, tipo = "audio/webm", kbps = 0, red = "dQw4w9WgXcQ", portadaUrl = null,
+                    )
+                    a.alSonar(c, true, 12_000)
+                    kotlinx.coroutines.delay(5_000)
+                    println("amigos: publicado lo que suena")
+                }
+                "ver" -> {
+                    a.refrescar()
+                    val l = a.lista.value
+                    println("amigos: ${l.amigos.size} amigos, ${l.pedidas.size} pedidas, ${l.enviadas.size} enviadas, desfase ${l.desfase} ms")
+                    for (x in l.amigos) println("amigos:   ${x.nombre} · compartir ${x.compartir} · " +
+                        (x.sonando?.let { "«${it.pista.titulo}» de ${it.pista.artista} · vivo ${it.vivo(l.ahora())} · portada ${it.pista.portada}" } ?: "nada"))
+                }
+                "borrar" -> { a.salir(true); println("amigos: perfil borrado (${a.perfil.value})") }
+                // foto:<ruta de una foto>: tu foto (el cuadrado del centro); quitarfoto; fotos: guarda las de tus amigos en fotos-prueba
+                "foto" -> {
+                    val img = com.nocheconfy.apolus.plataforma.Imagenes.foto(File(dato).readBytes(), 1600)
+                    val lado = minOf(img.width, img.height).toFloat()
+                    val jpeg = com.nocheconfy.apolus.plataforma.Imagenes.jpegCuadrado(img, (img.width - lado) / 2, (img.height - lado) / 2, lado, 320)
+                    a.ponerFoto(jpeg)
+                    println("amigos: foto puesta (${jpeg.size} bytes, versión ${a.perfil.value?.foto})")
+                }
+                "quitarfoto" -> { a.ponerFoto(null); println("amigos: foto quitada (versión ${a.perfil.value?.foto})") }
+                "fotos" -> {
+                    a.refrescar()
+                    val l = a.lista.value
+                    val dir = File(ctx.filesDir, "fotos-prueba").apply { mkdirs() }
+                    for ((id, nombre, v) in l.amigos.map { Triple(it.id, it.nombre, it.foto) } + l.pedidas.map { Triple(it.id, it.nombre, it.foto) } +
+                        l.enviadas.map { Triple(it.id, it.nombre, it.foto) }) {
+                        val img = v?.let { com.nocheconfy.apolus.amigos.Fotos.cargar(id, it) }
+                        println("amigos:   foto de $nombre: versión $v → ${if (img != null) "${img.width}x${img.height}" else "ninguna"}")
+                        if (img != null) File(dir, "$nombre.png").writeBytes(
+                            org.jetbrains.skia.Image.makeFromBitmap(img.asSkiaBitmap()).encodeToData()!!.bytes)
+                    }
+                }
+                // caratula:Título|Artista: la portada que verían tus amigos de una canción de tu móvil
+                "caratula" -> {
+                    val c = com.nocheconfy.apolus.datos.Cancion(
+                        id = 1, titulo = dato.substringBefore('|'), artista = dato.substringAfter('|'), album = "", albumId = 1, duracion = 0,
+                        carpeta = "", anadida = 0, pista = 0, tipo = "audio/mpeg", kbps = 0, red = null, portadaUrl = null,
+                    )
+                    println("amigos: portada de «${c.titulo}»: " + com.nocheconfy.apolus.amigos.Caratulas.buscar(c))
+                }
+            }
+        } catch (e: Exception) {
+            println("amigos: $que falló: ${e.message}")
+        }
+    }
 }

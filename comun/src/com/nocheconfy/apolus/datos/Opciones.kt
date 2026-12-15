@@ -99,6 +99,8 @@ object Op {
     val inmersivo = OpSi("inmersivo", true)
     val pantallaEncendida = OpSi("pantallaEncendida", false)
     val tamLetra = OpNum("tamLetra", 33f)
+    /** En el reproductor ancho (PC, tablet en horizontal): la letra sola, sin la carátula al lado. */
+    val soloLetra = OpSi("soloLetra", false)
 
     // comportamiento
     val duracionMin = OpNum("duracionMin", 30f)
@@ -125,7 +127,9 @@ object Op {
     val spotifyCuenta = OpSi("spotifyCuenta", true)
 
     // personalización
-    val icono = OpTexto("icono", "Laurel")
+    val icono = OpTexto("icono", "Cromo")
+    /** el color de acento: oro (el del laurel), plata, blanco, verde, rosa, azul, violeta o «portada» (el de lo que suena) */
+    val acento = OpTexto("acento", "oro")
     val bordes = OpNum("bordes", 1f)
     val cristal = OpSi("cristal", true)
     val cristalRadio = OpNum("cristalRadio", 30f)

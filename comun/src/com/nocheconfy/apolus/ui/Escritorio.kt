@@ -1,6 +1,8 @@
-// Apolus en el PC con la ventana ancha (como Spotify, con el aire de Apolus): una barra lateral con la navegación y tu
-// biblioteca, el contenido en un panel redondeado, el panel «Sonando» a la derecha y la barra de reproducción a lo ancho
-// abajo (la canción, los mandos con la barra del tiempo, y letra, cola, panel y volumen). En el móvil no se usa.
+// Apolus en el PC con la ventana ancha y en la tablet (como Spotify, con el aire de Apolus): una barra lateral con la
+// navegación y tu biblioteca, el contenido en un panel redondeado, el panel «Sonando» a la derecha y la barra de
+// reproducción a lo ancho abajo (la canción, los mandos con la barra del tiempo, y letra, cola, panel y volumen).
+// En la tablet: todo se toca con el dedo (botones más grandes, sin volumen: tiene sus botones), las filas se deslizan
+// y, de pie, la barra lateral se queda en un riel de iconos. En el móvil no se usa.
 package com.nocheconfy.apolus.ui
 
 import androidx.compose.animation.AnimatedVisibility
@@ -16,6 +18,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -37,6 +40,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
@@ -88,6 +93,14 @@ import com.nocheconfy.apolus.musica.Repetir
 import com.nocheconfy.apolus.plataforma.LocalContexto
 import kotlin.math.roundToInt
 
+/** Si Apolus se usa con el dedo (móvil, tablet) y no con ratón (PC). Las capturas del PC lo fingen con --tablet. */
+object Tactil {
+    var si: Boolean = !com.nocheconfy.apolus.plataforma.Dispositivo.escritorio
+}
+
+/** Los botones de la barra de abajo, para el dedo (más grandes). */
+internal val LocalBarraTactil = staticCompositionLocalOf { false }
+
 /** El color de los paneles del PC (un gris casi negro sobre el negro de la ventana, como Spotify). */
 val PanelEscritorio = Color(0xFF121214)
 
@@ -103,6 +116,9 @@ val LocalFilaAncha = staticCompositionLocalOf { false }
 /** En la página de un álbum: la tabla sin la columna «Álbum» (sería la misma en todas). */
 val LocalSinAlbum = staticCompositionLocalOf { false }
 
+/** En la tabla del PC: la columna «Fecha añadida» (en las listas, no en los álbumes). */
+val LocalConFecha = staticCompositionLocalOf { false }
+
 /** Si estamos en la ventana ancha del PC (barra lateral y barra de reproducción abajo). */
 val LocalEscritorio = staticCompositionLocalOf { false }
 
@@ -114,11 +130,17 @@ fun Modifier.anchoLectura(max: Dp): Modifier =
 @Composable
 fun Escritorio(nav: Navegacion, estado: EstadoMusica, contenido: @Composable () -> Unit) {
     val ancho = com.nocheconfy.apolus.plataforma.pantalla().ancho
-    val conPanel = nav.panelSonando && estado.cancion != null && ancho >= 1240
+    val tactil = Tactil.si
+    // la tablet de pie: la barra lateral se queda en iconos (si no, el contenido quedaría muy estrecho)
+    val riel = tactil && ancho < 900
+    val cabePanel = ancho >= (if (tactil) 1180 else 1240)
+    val conPanel = nav.panelSonando && estado.cancion != null && cabePanel
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        Column(Modifier.fillMaxSize()) {
+        // la barra de estado y la de abajo del sistema (en el PC no hay)
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
             Row(Modifier.weight(1f).fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BarraLateral(nav, estado, Modifier.width(if (ancho >= 1300) 300.dp else 252.dp).fillMaxHeight())
+                if (riel) RielLateral(nav, Modifier.width(84.dp).fillMaxHeight())
+                else BarraLateral(nav, estado, Modifier.width(if (ancho >= 1300) 300.dp else if (tactil) 240.dp else 252.dp).fillMaxHeight())
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(PanelEscritorio)) {
                     CompositionLocalProvider(
                         LocalFondo provides PanelEscritorio, LocalRellenoAbajo provides 36.dp, LocalEscritorio provides true,
@@ -128,7 +150,7 @@ fun Escritorio(nav: Navegacion, estado: EstadoMusica, contenido: @Composable () 
                 }
                 if (conPanel) PanelSonando(nav, estado, Modifier.width(if (ancho >= 1500) 360.dp else 320.dp).fillMaxHeight())
             }
-            BarraReproductor(nav, estado)
+            CompositionLocalProvider(LocalBarraTactil provides tactil) { BarraReproductor(nav, estado, compacta = riel, conBotonPanel = cabePanel) }
             TiraEnlace()
         }
         AnimatedVisibility(
@@ -140,6 +162,46 @@ fun Escritorio(nav: Navegacion, estado: EstadoMusica, contenido: @Composable () 
 }
 
 // ---------------------------------------------------------------- la barra lateral
+
+/** La tablet de pie: la navegación en un riel de iconos con su nombre debajo. */
+@Composable
+private fun RielLateral(nav: Navegacion, modifier: Modifier) {
+    val enPagina = nav.pila.lastOrNull()
+    Column(
+        modifier.clip(RoundedCornerShape(12.dp)).background(PanelEscritorio).padding(vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        IconoApp(Op.icono.v, 36.dp)
+        Spacer(Modifier.height(14.dp))
+        ItemRiel(Ic.Casa, "Inicio", nav.seccion == Seccion.Inicio && enPagina == null) { nav.ir(Seccion.Inicio) }
+        ItemRiel(Ic.Lupa, "Buscar", nav.seccion == Seccion.Buscar && enPagina == null) { nav.ir(Seccion.Buscar) }
+        ItemRiel(Ic.Biblioteca, "Biblioteca", nav.seccion == Seccion.Biblioteca && enPagina == null) { nav.ir(Seccion.Biblioteca) }
+        ItemRiel(Ic.Persona, "Tú", nav.seccion == Seccion.Tu && enPagina == null) { nav.ir(Seccion.Tu) }
+        Spacer(Modifier.weight(1f))
+        ItemRiel(Ic.Aparatos, "Aparatos", enPagina is Pagina.Ajuste && enPagina.sub == SubAjuste.Dispositivos) {
+            nav.pila.clear()
+            nav.abrir(Pagina.Ajuste(SubAjuste.Dispositivos))
+        }
+        ItemRiel(Ic.Ajustes, "Ajustes", enPagina is Pagina.Ajustes || (enPagina is Pagina.Ajuste && enPagina.sub != SubAjuste.Dispositivos)) {
+            if (enPagina !is Pagina.Ajustes) { nav.pila.clear(); nav.abrir(Pagina.Ajustes) }
+        }
+    }
+}
+
+@Composable
+private fun ItemRiel(icono: ImageVector, nombre: String, activo: Boolean, alTocar: () -> Unit) {
+    val fondo by animateColorAsState(Color.White.copy(alpha = if (activo) 0.12f else 0f), tween(220), label = "riel")
+    val tinta by animateColorAsState(if (activo) A.Texto else A.Suave, tween(160), label = "rielTinta")
+    Column(
+        Modifier.width(80.dp).pulsable(hundir = 0.92f, alTocar = alTocar).padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(width = 56.dp, height = 34.dp).clip(CircleShape).background(fondo), contentAlignment = Alignment.Center) {
+            Icon(icono, nombre, Modifier.size(22.dp), tint = tinta)
+        }
+        Text(nombre, style = cuerpo(12, tinta, FontWeight.SemiBold), maxLines = 1, modifier = Modifier.padding(top = 4.dp))
+    }
+}
 
 private enum class Estante(val nombre: String) { Listas("Listas"), Albumes("Álbumes"), Artistas("Artistas") }
 
@@ -180,25 +242,34 @@ private fun BarraLateral(nav: Navegacion, estado: EstadoMusica, modifier: Modifi
             LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(Estante.entries.toList()) { e -> Pastilla(e.nombre, e == estante) { estante = e } }
             }
-            val listas = remember(canciones, escuchas, favs, guardadas) { listasDe(canciones, escuchas, favs, guardadas) }
+            // cada cosa con lo suyo: lo escuchado cambia cada 15 s, y no hace falta reordenar toda tu música por eso
+            val recientes = remember(canciones) { canciones.sortedByDescending { it.anadida }.take(50) }
+            val musas = estable(remember(canciones, favs) { favs.mapNotNull { Biblioteca.cancion(it) }.sortedBy { it.titulo.lowercase() } })
+            val eco = estable(remember(canciones, escuchas) { com.nocheconfy.apolus.datos.Escuchas.eco(escuchas, 40) })
+            val olimpo = estable(remember(canciones, escuchas) { com.nocheconfy.apolus.datos.Escuchas.olimpo(escuchas, 50) })
+            val listas = remember(musas, eco, olimpo, recientes, guardadas) { listasDe(musas, eco, olimpo, recientes, guardadas) }
             val mezclas by com.nocheconfy.apolus.datos.Mezclas.mezclas.collectAsState()
             val guardadasMezclas = mezclas.filter { it.guardada }
-            val albumes = remember(canciones, escuchas) {
+            // los álbumes y los artistas, solo si los estás viendo
+            val albumes = estable(remember(estante, canciones, escuchas) {
+                if (estante != Estante.Albumes) return@remember emptyList()
                 val ultima = HashMap<Long, Long>()
                 for ((id, e) in escuchas) Biblioteca.cancion(id)?.let { c -> ultima[c.albumId] = maxOf(ultima[c.albumId] ?: 0L, e.ultima) }
                 Biblioteca.albumes(canciones).sortedByDescending { ultima[it.id] ?: 0L }
-            }
-            val artistas = remember(canciones, escuchas) {
+            })
+            val artistas = estable(remember(estante, canciones, escuchas) {
+                if (estante != Estante.Artistas) return@remember emptyList()
                 val ms = HashMap<String, Long>()
                 for ((id, e) in escuchas) Biblioteca.cancion(id)?.let { c -> ms[c.artistaPrincipal] = (ms[c.artistaPrincipal] ?: 0L) + e.ms }
                 Biblioteca.artistas(canciones).sortedByDescending { ms[it.nombre] ?: 0L }
-            }
+            })
             LazyColumn(Modifier.weight(1f).padding(top = 8.dp), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 12.dp)) {
                 when (estante) {
                     Estante.Listas -> {
                         items(listas, key = { it.titulo }) { l ->
                             ItemEstante(
-                                { Mosaico(l.icono, l.color) }, l.titulo, "Lista · ${cuantas(l.canciones.size)}",
+                                { IconoLista(claveApolus(l.titulo), Modifier.size(48.dp), esquinas(6)) { Mosaico(l.icono, l.color) } },
+                                l.titulo, "Lista · ${cuantas(l.canciones.size)}",
                                 (enPagina as? Pagina.Lista)?.titulo == l.titulo,
                             ) { nav.pila.clear(); nav.abrir(Pagina.Lista(l.kicker, l.titulo, l.canciones)) }
                         }
@@ -224,8 +295,8 @@ private fun BarraLateral(nav: Navegacion, estado: EstadoMusica, modifier: Modifi
                     Estante.Artistas -> items(artistas, key = { it.nombre }) { a ->
                         ItemEstante(
                             { Portada(a.canciones.first(), Modifier.size(48.dp), lado = 96, forma = CircleShape) }, a.nombre, "Artista",
-                            (enPagina as? Pagina.Lista)?.titulo == a.nombre,
-                        ) { nav.pila.clear(); nav.abrir(Pagina.Lista("Artista", a.nombre, a.canciones, circular = true)) }
+                            (enPagina as? Pagina.Lista)?.titulo == a.nombre || (enPagina as? Pagina.ArtistaDeRed)?.artista?.nombre == a.nombre,
+                        ) { nav.pila.clear(); abrirArtista(nav, a.nombre, a.canciones) }
                     }
                 }
             }
@@ -236,12 +307,8 @@ private fun BarraLateral(nav: Navegacion, estado: EstadoMusica, modifier: Modifi
 private class ListaLateral(val kicker: String, val titulo: String, val canciones: List<Cancion>, val icono: ImageVector, val color: Color)
 
 /** Las listas de Apolus (las mismas de Inicio): Musas, Eco, Olimpo, recién llegadas y lo guardado de internet. */
-private fun listasDe(canciones: List<Cancion>, escuchas: Map<Long, com.nocheconfy.apolus.datos.Escucha>, favs: Set<Long>, guardadas: List<Cancion>): List<ListaLateral> {
-    val eco = com.nocheconfy.apolus.datos.Escuchas.eco(escuchas, 40)
-    val olimpo = com.nocheconfy.apolus.datos.Escuchas.olimpo(escuchas, 50)
-    // tus «Me gusta», también los de internet (los de las mezclas)
-    val musas = favs.mapNotNull { Biblioteca.cancion(it) }.sortedBy { it.titulo.lowercase() }
-    val recientes = canciones.sortedByDescending { it.anadida }.take(50)
+private fun listasDe(musas: List<Cancion>, eco: List<Cancion>, olimpo: List<Cancion>, recientes: List<Cancion>, guardadas: List<Cancion>): List<ListaLateral> {
+    // (musas: tus «Me gusta», también los de internet, los de las mezclas)
     return buildList {
         add(ListaLateral("Tus favoritas", "Musas", musas, Ic.Corazon, Color(0xFFE5486A)))
         if (eco.isNotEmpty()) add(ListaLateral("Escuchadas hace poco", "Eco", eco, Ic.Historial, Color(0xFF8E6CF0)))
@@ -267,17 +334,18 @@ private fun ItemNav(icono: ImageVector, nombre: String, activo: Boolean, alTocar
         Color.White.copy(alpha = if (activo) 0.09f else if (hover) 0.04f else 0f), tween(if (hover) 140 else 240), label = "nav",
     )
     val tinta by animateColorAsState(if (activo || hover) A.Texto else A.Suave, tween(160), label = "navTinta")
+    val tintaIcono by animateColorAsState(if (activo) A.Acento else tinta, tween(160), label = "navIcono")
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 8.dp).pulsable(hundir = 0.98f, toque = encima, alTocar = alTocar)
             .clip(RoundedCornerShape(10.dp)).background(fondo).padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icono, null, Modifier.size(22.dp), tint = tinta)
+        Icon(icono, null, Modifier.size(22.dp), tint = tintaIcono)
         Text(nombre, style = cuerpo(15, tinta, FontWeight.Bold), modifier = Modifier.padding(start = 16.dp).weight(1f))
         // la sección en la que estás lleva un punto, que aparece desde pequeño
         AnimatedVisibility(activo, enter = fadeIn(tween(160)) + scaleIn(tween(260, easing = Salida), initialScale = 0.4f),
             exit = fadeOut(tween(120)) + scaleOut(tween(160), targetScale = 0.4f)) {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(A.Texto))
+            Box(Modifier.size(6.dp).clip(CircleShape).background(A.Acento))
         }
     }
 }
@@ -304,15 +372,20 @@ private fun ItemEstante(imagen: @Composable () -> Unit, titulo: String, detalle:
 
 // ---------------------------------------------------------------- la barra de reproducción
 
+/**
+ * [compacta]: la tablet de pie (menos sitio: sin el laboratorio ni «Guardar»). [conBotonPanel]: si cabe el panel
+ * «Sonando» (si no, su botón no haría nada).
+ */
 @Composable
-private fun BarraReproductor(nav: Navegacion, estado: EstadoMusica) {
+private fun BarraReproductor(nav: Navegacion, estado: EstadoMusica, compacta: Boolean = false, conBotonPanel: Boolean = true) {
+    val tactil = LocalBarraTactil.current
     val c = estado.cancion
     val pos by rememberPosicion(estado.sonando)
     val tinte by rememberTinte(c)
     // el color de la canción entra por la izquierda, detrás de la portada (se va y viene con ella)
     val brillo by animateFloatAsState(if (c != null) 1f else 0f, tween(600), label = "brillo")
     Row(
-        Modifier.fillMaxWidth().height(92.dp)
+        Modifier.fillMaxWidth().height(if (tactil) 96.dp else 92.dp)
             .drawBehind {
                 drawRect(Brush.horizontalGradient(listOf(luzDe(tinte).copy(alpha = 0.16f * brillo), luzDe(tinte).copy(alpha = 0.04f * brillo), Color.Transparent),
                     endX = size.width * 0.45f))
@@ -321,7 +394,7 @@ private fun BarraReproductor(nav: Navegacion, estado: EstadoMusica) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // la canción
-        Row(Modifier.weight(0.3f), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(if (compacta) 0.34f else 0.3f), verticalAlignment = Alignment.CenterVertically) {
             if (c != null) {
                 Relevo(c, Modifier.weight(1f, fill = false), clave = { it.id }) { s ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -329,24 +402,24 @@ private fun BarraReproductor(nav: Navegacion, estado: EstadoMusica) {
                             lado = 128, forma = esquinas(8))
                         Column(Modifier.padding(start = 14.dp, end = 10.dp)) {
                             Text(s.titulo, style = cuerpo(15, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(s.artista, style = cuerpo(13, A.Suave), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            TextoArtistas(s.artista, cuerpo(13, A.Suave))
                         }
                     }
                 }
-                BotonCorazon(c, alto = 36.dp, fondo = Color.Transparent)
-                BotonGuardar(c, tam = 36.dp)
+                BotonCorazon(c, alto = if (tactil) 44.dp else 36.dp, fondo = Color.Transparent)
+                if (!compacta) BotonGuardar(c, tam = if (tactil) 44.dp else 36.dp)
             }
         }
         // los mandos y el tiempo
         Column(Modifier.weight(0.4f).widthIn(max = 720.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (tactil) 8.dp else 14.dp)) {
                 IconoBarra(Ic.Aleatorio, "Aleatorio", activo = estado.aleatorio) { Mando.aleatorio() }
                 IconoBarra(Ic.Retroceder, "Anterior", tam = 20.dp) { Mando.anterior() }
-                BotonPlay(estado.sonando, 40.dp) { Mando.alternar() }
+                BotonPlay(estado.sonando, if (tactil) 46.dp else 40.dp) { Mando.alternar() }
                 IconoBarra(Ic.Avanzar, "Siguiente", tam = 20.dp) { Mando.siguiente() }
                 IconoBarra(if (estado.repetir == Repetir.UNA) Ic.RepetirUna else Ic.Repetir, "Repetir", activo = estado.repetir != Repetir.NO) { Mando.repetir() }
             }
-            Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(top = if (tactil) 0.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 // arrastrando, el tiempo de la izquierda dice adónde vas a saltar
                 var arrastre by remember { mutableStateOf<Float?>(null) }
                 Text(tiempo(arrastre?.let { (it * estado.duracion).toLong() } ?: pos), style = cuerpo(12, if (arrastre != null) A.Texto else A.Suave),
@@ -359,17 +432,19 @@ private fun BarraReproductor(nav: Navegacion, estado: EstadoMusica) {
             }
         }
         // letra, cola, panel, volumen y pantalla grande
-        Row(Modifier.weight(0.3f), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.weight(if (compacta) 0.26f else 0.3f), horizontalArrangement = Arrangement.spacedBy(if (tactil) 2.dp else 6.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically) {
             IconoBarra(Ic.Letra, "Letra") { if (c != null) { nav.vista = Vista.Letra; nav.reproductor = true } }
             IconoBarra(Ic.Cola, "Cola") { if (c != null) { nav.vista = Vista.Cola; nav.reproductor = true } }
-            IconoBarra(Ic.Panel, "Panel «Sonando»", activo = nav.panelSonando) { nav.panelSonando = !nav.panelSonando }
+            if (conBotonPanel) IconoBarra(Ic.Panel, "Panel «Sonando»", activo = nav.panelSonando) { nav.panelSonando = !nav.panelSonando }
             val lab by com.nocheconfy.apolus.sonido.Laboratorio.ajustes.collectAsState()
-            IconoBarra(Ic.Ecualizador, "Laboratorio de sonido", activo = lab.algo || nav.pila.lastOrNull() == Pagina.Sonido) {
+            if (!compacta) IconoBarra(Ic.Ecualizador, "Laboratorio de sonido", activo = lab.algo || nav.pila.lastOrNull() == Pagina.Sonido) {
                 if (nav.pila.lastOrNull() == Pagina.Sonido) nav.pila.removeAt(nav.pila.lastIndex) else nav.abrir(Pagina.Sonido)
             }
             val ctl by com.nocheconfy.apolus.enlace.Enlace.controlando.collectAsState()
             IconoBarra(Ic.Aparatos, "Escuchar en", activo = ctl != null, acento = if (ctl != null) A.Verde else null) { PanelAparatos.abierto = true }
-            Volumen()
+            // la tablet tiene sus botones de volumen
+            if (!tactil) Volumen()
             IconoBarra(Ic.Ampliar, "Reproductor a pantalla completa") { if (c != null) { nav.vista = Vista.Reproductor; nav.reproductor = true } }
         }
     }
@@ -377,12 +452,14 @@ private fun BarraReproductor(nav: Navegacion, estado: EstadoMusica) {
 
 /** Un icono de la barra: gris, blanco al pasar el ratón; si está activo, blanco (o [acento]) con un punto debajo. */
 @Composable
-private fun IconoBarra(icono: ImageVector, nombre: String, activo: Boolean = false, acento: Color? = null, tam: Dp = 18.dp, alTocar: () -> Unit) {
+internal fun IconoBarra(icono: ImageVector, nombre: String, activo: Boolean = false, acento: Color? = null, tam: Dp = 18.dp, alTocar: () -> Unit) {
     val encima = remember { MutableInteractionSource() }
     val hover by encima.collectIsHoveredAsState()
     val tinta by animateColorAsState(acento ?: if (activo || hover) A.Texto else A.Suave, tween(160), label = "icono")
-    Box(Modifier.size(36.dp).pulsable(hundir = 0.88f, crecer = 1.06f, toque = encima, alTocar = alTocar).clip(CircleShape), contentAlignment = Alignment.Center) {
-        Icon(icono, nombre, Modifier.size(tam), tint = tinta)
+    val dedo = LocalBarraTactil.current
+    Box(Modifier.size(if (dedo) 46.dp else 36.dp).pulsable(hundir = 0.88f, crecer = 1.06f, toque = encima, alTocar = alTocar).clip(CircleShape),
+        contentAlignment = Alignment.Center) {
+        Icon(icono, nombre, Modifier.size(if (dedo) tam + 4.dp else tam), tint = tinta)
         AnimatedVisibility(activo, Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp),
             enter = fadeIn(tween(140)) + scaleIn(tween(240, easing = Salida), initialScale = 0.3f), exit = fadeOut(tween(120)) + scaleOut(tween(160), targetScale = 0.3f)) {
             Box(Modifier.size(4.dp).clip(CircleShape).background(acento ?: A.Texto))
@@ -392,7 +469,7 @@ private fun IconoBarra(icono: ImageVector, nombre: String, activo: Boolean = fal
 
 /** Una barra fina (el tiempo, el volumen): engorda y enseña su bola al pasar el ratón; se toca o se arrastra. */
 @Composable
-private fun BarraFina(fraccion: Float, modifier: Modifier = Modifier, alArrastrar: (Float?) -> Unit = {}, alCambiar: (Float) -> Unit) {
+internal fun BarraFina(fraccion: Float, modifier: Modifier = Modifier, alArrastrar: (Float?) -> Unit = {}, alCambiar: (Float) -> Unit) {
     val encima = remember { MutableInteractionSource() }
     val hover by encima.collectIsHoveredAsState()
     var arrastre by remember { mutableStateOf<Float?>(null) }
@@ -402,8 +479,9 @@ private fun BarraFina(fraccion: Float, modifier: Modifier = Modifier, alArrastra
     val avisar by rememberUpdatedState(alArrastrar)
     fun arrastrar(x: Float?) { arrastre = x; avisar(x) }
     val f = (arrastre ?: fraccion).coerceIn(0f, 1f)
+    // con el dedo, más alta para acertar (la raya se ve igual de fina)
     BoxWithConstraints(
-        modifier.height(20.dp).hoverable(encima)
+        modifier.height(if (LocalBarraTactil.current) 34.dp else 20.dp).hoverable(encima)
             .pointerInput(Unit) { detectTapGestures { o -> cambiar((o.x / size.width).coerceIn(0f, 1f)) } }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures(
@@ -427,7 +505,7 @@ private fun BarraFina(fraccion: Float, modifier: Modifier = Modifier, alArrastra
 }
 
 @Composable
-private fun Volumen() {
+internal fun Volumen() {
     // mandando otro aparato: su volumen (el del móvil, el de la tablet)
     val ctl by com.nocheconfy.apolus.enlace.Enlace.controlando.collectAsState()
     val aparatos by com.nocheconfy.apolus.enlace.Enlace.aparatos.collectAsState()
@@ -481,7 +559,7 @@ private fun PanelSonando(nav: Navegacion, estado: EstadoMusica, modifier: Modifi
                 Relevo(c, Modifier.weight(1f), clave = { it.id }) { s ->
                     Column {
                         Text(s.titulo, style = titulo(24), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(s.artista, style = cuerpo(15, A.Suave), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        TextoArtistas(s.artista, cuerpo(15, A.Suave))
                     }
                 }
                 BotonCorazon(c, alto = 38.dp, fondo = Color.Transparent)
@@ -499,6 +577,8 @@ private fun PanelSonando(nav: Navegacion, estado: EstadoMusica, modifier: Modifi
                 else Text("Toca para ver la letra", style = cuerpo(15, A.Suave))
             }
         }
+        item(key = "artista") { SobreElArtista(c, nav) }
+        item(key = "creditos") { Creditos(c) }
         if (estado.siguientes.isNotEmpty()) {
             item { Text("A continuación", style = cuerpo(15, A.Texto, FontWeight.Bold), modifier = Modifier.padding(top = 6.dp)) }
             items(estado.siguientes.take(8), key = { it.first }) { (i, s) ->
@@ -509,20 +589,89 @@ private fun PanelSonando(nav: Navegacion, estado: EstadoMusica, modifier: Modifi
     }
 }
 
+/** «Sobre el artista» del panel «Sonando»: su foto, cuántos le escuchan y lo tuyo de él; al tocarla, su página. */
+@Composable
+private fun SobreElArtista(c: Cancion, nav: Navegacion) {
+    val nombre = c.artistaPrincipal
+    val perfil by produceState<com.nocheconfy.apolus.red.PerfilArtista?>(null, nombre) { value = perfilPorNombre(nombre) }
+    val todas by Biblioteca.canciones.collectAsState()
+    val tuyas = remember(todas, nombre) {
+        val n = Biblioteca.normal(nombre)
+        todas.count { " ${Biblioteca.normal(it.artista)} ".contains(" $n ") }
+    }
+    val foto = perfil?.foto ?: perfil?.artista?.foto
+    Column(
+        Modifier.fillMaxWidth().pulsable(hundir = 0.985f) { abrirArtistaPorNombre(nav, nombre) }
+            .clip(RoundedCornerShape(16.dp)).background(A.Vidrio),
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(1.5f)) {
+            if (foto != null) PortadaUrl(foto, Modifier.fillMaxSize(), lado = 640, forma = androidx.compose.ui.graphics.RectangleShape, semilla = nombre.hashCode().toLong())
+            else Portada(c, Modifier.fillMaxSize(), lado = 640, forma = androidx.compose.ui.graphics.RectangleShape)
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.5f), 0.4f to Color.Transparent)))
+            Text("Sobre el artista", style = cuerpo(15, Color.White, FontWeight.Bold), modifier = Modifier.padding(16.dp))
+        }
+        Column(Modifier.padding(16.dp)) {
+            Text(perfil?.artista?.nombre ?: nombre, style = titulo(20), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val datos = listOfNotNull(
+                perfil?.artista?.seguidores?.let { oyentes(it) },
+                if (tuyas > 0) "${cuantas(tuyas)} en tu ${com.nocheconfy.apolus.plataforma.Dispositivo.nombre}" else null,
+            )
+            if (datos.isNotEmpty()) Text(datos.joinToString(" · "), style = cuerpo(13, A.Suave), modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+/** «Créditos» del panel «Sonando»: quién canta (cada uno lleva a su página), el álbum y la calidad. */
+@Composable
+private fun Creditos(c: Cancion) {
+    val nav = LocalNav.current
+    val artistas = remember(c.artista) { partesArtistas(c.artista).filter { it.second }.map { it.first.trim() }.filter { it.isNotEmpty() }.distinct() }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(A.Vidrio).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Créditos", style = cuerpo(15, A.Texto, FontWeight.Bold))
+        artistas.forEachIndexed { i, a ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(a, style = cuerpo(15, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (i == 0) "Artista principal" else "Colaboración", style = cuerpo(13, A.Tenue))
+                }
+                if (nav != null) Text(
+                    "Ver perfil", style = cuerpo(13, A.Texto, FontWeight.SemiBold),
+                    modifier = Modifier.clip(CircleShape).border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                        .clickable { abrirArtistaPorNombre(nav, a) }.padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
+        }
+        if (c.album.isNotBlank() && !c.album.equals(c.titulo, ignoreCase = true)) Column {
+            Text(c.album, style = cuerpo(15, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("Álbum", style = cuerpo(13, A.Tenue))
+        }
+        Column {
+            Text(c.formato + if (c.kbps > 0) " · ${c.kbps} kbps" else "", style = cuerpo(15, A.Texto, FontWeight.SemiBold))
+            Text(if (c.enLinea) "Calidad · suena por internet" else "Calidad", style = cuerpo(13, A.Tenue))
+        }
+    }
+}
+
 // ---------------------------------------------------------------- las listas en el PC
 
-/** La cabecera de una lista en el PC (como Spotify): portada grande, el nombre enorme y un degradado de su color. */
+/**
+ * La cabecera de un álbum o un artista en el PC: portada grande, el nombre enorme y, por detrás, el color de su
+ * carátula ([tinte]; si no se da, el de [muestra]) bajando hasta desaparecer («Color de portada»). [alKicker]: lo de
+ * encima del nombre se puede tocar (el artista de un álbum).
+ */
 @Composable
 fun CabeceraLista(
     kicker: String, titulo: String, detalle: String, muestra: Cancion?, nav: Navegacion,
     imagen: @Composable (Modifier) -> Unit, alReproducir: () -> Unit, alMezclar: () -> Unit, extra: @Composable () -> Unit = {},
+    tinte: Color? = null, alKicker: (() -> Unit)? = null,
 ) {
-    val color by rememberTinte(muestra, Color(0xFF4A4A52))
+    val deMuestra by rememberTinte(muestra, Color(0xFF4A4A52))
+    val color = tinte ?: deMuestra
     Box(Modifier.fillMaxWidth()) {
-    // el color de la lista, con su aura moviéndose despacio detrás del nombre
-    Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(fondoDe(color, 0.45f), fondoDe(color, 0.8f), PanelEscritorio))))
-    Aura(color, Modifier.matchParentSize(), fuerza = 0.6f)
-    Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, PanelEscritorio))))
+    Box(Modifier.matchParentSize().background(veloTinte(color)))
     Column(Modifier.fillMaxWidth()) {
         if (nav.pila.isNotEmpty()) {
             BotonIcono(Ic.Atras, "Volver", Modifier.padding(start = 24.dp, top = 18.dp), tam = 36.dp, iconoTam = 17.dp,
@@ -531,7 +680,8 @@ fun CabeceraLista(
         Row(Modifier.padding(start = 28.dp, end = 28.dp, top = 26.dp, bottom = 22.dp), verticalAlignment = Alignment.Bottom) {
             imagen(Modifier.entrada(20.dp).size(212.dp).shadow(30.dp, esquinas(10), ambientColor = Color.Black, spotColor = Color.Black))
             Column(Modifier.padding(start = 26.dp)) {
-                Text(kicker, style = cuerpo(14, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.entrada(8.dp))
+                Text(kicker, style = cuerpo(14, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.entrada(8.dp).then(if (alKicker != null) Modifier.clip(CircleShape).clickable(onClick = alKicker) else Modifier))
                 Text(titulo, style = titulo(if (titulo.length <= 14) 72 else if (titulo.length <= 26) 50 else 36), maxLines = 2,
                     overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 4.dp).entrada(16.dp))
                 Text(detalle, style = cuerpo(14, A.Suave), maxLines = 1, modifier = Modifier.entrada(8.dp))
@@ -556,6 +706,7 @@ fun EncabezadoTabla(modifier: Modifier = Modifier) {
             Spacer(Modifier.width(52.dp))
             Text("Título", style = cuerpo(13, A.Tenue), modifier = Modifier.weight(1.3f).padding(horizontal = 12.dp))
             if (!LocalSinAlbum.current) Text("Álbum", style = cuerpo(13, A.Tenue), modifier = Modifier.weight(1f).padding(end = 16.dp))
+            if (LocalConFecha.current) Text("Fecha añadida", style = cuerpo(13, A.Tenue), maxLines = 1, modifier = Modifier.width(128.dp).padding(end = 12.dp))
             Box(Modifier.width(52.dp).padding(end = 8.dp), contentAlignment = Alignment.CenterEnd) {
                 Icon(Ic.Historial, "Duración", Modifier.size(15.dp), tint = A.Tenue)
             }

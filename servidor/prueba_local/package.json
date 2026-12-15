@@ -1,0 +1,12 @@
+{
+  "name": "apolus-prueba-amigos",
+  "private": true,
+  "type": "module",
+  "description": "Prueba servidor/amigos.sql en un Postgres local (PGlite), sin tocar el servidor de verdad.",
+  "scripts": {
+    "prueba": "node prueba_amigos.mjs ../amigos.sql"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.5.17"
+  }
+}

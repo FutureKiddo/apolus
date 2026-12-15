@@ -12,7 +12,10 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.key
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -83,8 +86,9 @@ fun InicioPantalla(nav: Navegacion, estado: EstadoMusica) {
     val canciones by Biblioteca.canciones.collectAsState()
     val escuchas by Escuchas.datos.collectAsState()
     // cada canción una vez: dos versiones de la misma (vídeo y audio, la tuya y la de internet) suman juntas
-    val eco = remember(canciones, escuchas) { Escuchas.eco(escuchas, 40) }
-    val olimpo = remember(canciones, escuchas) { Escuchas.olimpo(escuchas, 10) }
+    // lo escuchado cambia cada 15 s: si Eco y Olimpo quedan igual, las filas no se vuelven a pintar (ver estable)
+    val eco = estable(remember(canciones, escuchas) { Escuchas.eco(escuchas, 40) })
+    val olimpo = estable(remember(canciones, escuchas) { Escuchas.olimpo(escuchas, 10) })
     val favs by com.nocheconfy.apolus.datos.Favoritas.datos.collectAsState()
     // tus «Me gusta», también los de internet (los de las mezclas)
     val musas = remember(canciones, favs) { favs.mapNotNull { Biblioteca.cancion(it) }.sortedBy { it.titulo.lowercase() } }
@@ -97,36 +101,31 @@ fun InicioPantalla(nav: Navegacion, estado: EstadoMusica) {
     val delArtista = remember(canciones, artista) { canciones.filter { it.artistaPrincipal == artista }.shuffled().take(20) }
     val muestra = remember(canciones) { canciones.shuffled().take(3) }
 
-    val lista = rememberLazyListState()
-    LazyColumn(Modifier.fillMaxSize(), state = lista, contentPadding = PaddingValues(bottom = RellenoAbajo)) {
-        item { Oraculo(nav, canciones, muestra, estado, lista) }
-        if (estado.cancion != null) item { AhoraSuena(nav, estado) }
-        item { FilaMezclas(nav) }
-        if (canciones.isEmpty()) item { Vacio("Aún no hay música en tu ${Dispositivo.nombre}") }
-        if (eco.isNotEmpty()) {
-            item { Carrusel("Escuchadas hace poco", "Eco", eco, nav, estado) }
-        }
-        if (musas.isNotEmpty()) {
-            item { Carrusel("Tus favoritas", "Musas", musas, nav, estado) }
-        }
+    // Una columna normal, no perezosa: Inicio tiene pocas secciones, y así se montan una vez al entrar y al bajar solo
+    // se mueven (en una LazyColumn cada carrusel se volvía a montar entero al asomar, y daba tirones con la rueda)
+    val bajada = rememberScrollState()
+    Column(Modifier.fillMaxSize().verticalScroll(bajada).padding(bottom = RellenoAbajo)) {
+        Oraculo(nav, canciones, muestra, estado, bajada)
+        if (estado.cancion != null) AhoraSuena(nav, estado)
+        FilaMezclas(nav)
+        key("amigos") { FilaAmigosInicio(nav) }
+        if (canciones.isEmpty()) Vacio("Aún no hay música en tu ${Dispositivo.nombre}")
+        if (eco.isNotEmpty()) Carrusel("Escuchadas hace poco", "Eco", eco, nav, estado)
+        if (musas.isNotEmpty()) Carrusel("Tus favoritas", "Musas", musas, nav, estado)
         if (olimpo.isNotEmpty()) {
-            item {
-                Encabezado("Tus más escuchadas", "Olimpo", Modifier.padding(top = 30.dp, bottom = 10.dp)) {
-                    nav.abrir(Pagina.Lista("Tus más escuchadas", "Olimpo", olimpo))
+            Encabezado("Tus más escuchadas", "Olimpo", Modifier.padding(top = 30.dp, bottom = 10.dp)) {
+                nav.abrir(Pagina.Lista("Tus más escuchadas", "Olimpo", olimpo))
+            }
+            olimpo.take(5).forEachIndexed { i, c ->
+                key(c.id) {
+                    FilaCancion(c, estado.cancion?.id == c.id, Modifier.padding(horizontal = 10.dp), numero = i + 1) {
+                        Mando.tocar(olimpo, i, nombre = "Olimpo")
+                    }
                 }
             }
-            itemsIndexed(olimpo.take(5)) { i, c ->
-                FilaCancion(c, estado.cancion?.id == c.id, Modifier.padding(horizontal = 10.dp), numero = i + 1) {
-                    Mando.tocar(olimpo, i, nombre = "Olimpo")
-                }
-            }
         }
-        if (artista != null && delArtista.size >= 2) {
-            item { Carrusel("En la órbita de", artista, delArtista, nav, estado, circular = true) }
-        }
-        if (recientes.isNotEmpty()) {
-            item { Carrusel("Lo nuevo en tu ${Dispositivo.nombre}", "Recién llegadas", recientes, nav, estado) }
-        }
+        if (artista != null && delArtista.size >= 2) Carrusel("En la órbita de", artista, delArtista, nav, estado, circular = true)
+        if (recientes.isNotEmpty()) Carrusel("Lo nuevo en tu ${Dispositivo.nombre}", "Recién llegadas", recientes, nav, estado)
     }
 }
 
@@ -142,7 +141,7 @@ fun saludo(): String = when (java.util.Calendar.getInstance().get(java.util.Cale
  * despacio, tres portadas flotando y el saludo. En el móvil, al bajar, la cabecera se queda atrás y se apaga.
  */
 @Composable
-private fun Oraculo(nav: Navegacion, canciones: List<Cancion>, muestra: List<Cancion>, estado: EstadoMusica, lista: LazyListState) {
+private fun Oraculo(nav: Navegacion, canciones: List<Cancion>, muestra: List<Cancion>, estado: EstadoMusica, bajada: ScrollState) {
     // el vaivén de las portadas va con el reloj de las auras (15 veces por segundo y quieto sin foco): 10 idas y vueltas
     // por vuelta del reloj, para que empalme sin salto
     val reloj = LocalRelojAura.current
@@ -151,7 +150,7 @@ private fun Oraculo(nav: Navegacion, canciones: List<Cancion>, muestra: List<Can
     val fondo = LocalFondo.current
     val densidad = LocalDensity.current
     // lo que se ha bajado (solo cuenta mientras se ve la cabecera)
-    val bajado = { if (lista.firstVisibleItemIndex == 0) lista.firstVisibleItemScrollOffset.toFloat() else 4000f }
+    val bajado = { bajada.value.toFloat().coerceAtMost(4000f) }
     BoxWithConstraints(Modifier.fillMaxWidth().height(if (escritorio) 430.dp else 470.dp).clipToBounds()) {
         // las portadas flotantes se colocan según el ancho (en la tablet y el PC quedan a la derecha, no en medio)
         val ancho = maxWidth

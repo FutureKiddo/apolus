@@ -87,10 +87,19 @@ object Bandeja {
      * en la pantalla (en las mismas unidades que las ventanas). Desde el hilo de la ventana.
      */
     fun poner(imagen: Image, alAbrir: () -> Unit, alMenu: (Point) -> Unit) {
+        alAbrirVentana = alAbrir
         icono?.let { it.image = imagen; return }
         if (!SystemTray.isSupported()) return
         val t = TrayIcon(imagen, "Apolus").apply {
             isImageAutoSize = true
+            // tocar el aviso (o doble clic en el icono)
+            addActionListener {
+                java.awt.EventQueue.invokeLater {
+                    alAbrirVentana?.invoke()
+                    alTocarAviso?.invoke()
+                    alTocarAviso = null
+                }
+            }
             addMouseListener(object : MouseAdapter() {
                 override fun mouseReleased(e: MouseEvent) {
                     val donde = MouseInfo.getPointerInfo()?.location ?: e.locationOnScreen
@@ -119,6 +128,17 @@ object Bandeja {
         runCatching { marca.writeText("1") }
         icono?.displayMessage("Apolus sigue sonando", "Está en los iconos ocultos de la barra de tareas. Para salir del todo: clic derecho › Salir de Apolus.",
             TrayIcon.MessageType.NONE)
+    }
+
+    /** Lo que hace tocar el último aviso (o null). */
+    @Volatile private var alTocarAviso: (() -> Unit)? = null
+    private var alAbrirVentana: (() -> Unit)? = null
+
+    /** Un aviso de Windows (desde el icono); al tocarlo se abre la ventana y [alTocar]. */
+    fun aviso(titulo: String, texto: String, alTocar: () -> Unit) {
+        val t = icono ?: run { println("aviso: $titulo · $texto"); return }
+        alTocarAviso = alTocar
+        java.awt.EventQueue.invokeLater { runCatching { t.displayMessage(titulo, texto, TrayIcon.MessageType.NONE) } }
     }
 
     fun quitar() {

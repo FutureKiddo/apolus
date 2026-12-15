@@ -55,6 +55,11 @@ data class Artista(val nombre: String, val canciones: List<Cancion>)
 data class Carpeta(val ruta: String, val nombre: String, val canciones: List<Cancion>)
 
 object Biblioteca {
+    // Hechos una vez (antes se creaban en cada llamada: miles de veces por letra al buscar).
+    private val MARCAS = Regex("\\p{Mn}+")
+    private val RAROS = Regex("[^a-z0-9ñ ]")
+    private val ESPACIOS = Regex(" +")
+
     private val _canciones = MutableStateFlow<List<Cancion>>(emptyList())
     val canciones: StateFlow<List<Cancion>> = _canciones.asStateFlow()
 
@@ -86,29 +91,63 @@ object Biblioteca {
         _cargada.value = true
     }
 
-    fun albumes(lista: List<Cancion>): List<Album> =
-        lista.groupBy { it.albumId }.map { (id, cs) ->
+    fun albumes(lista: List<Cancion>): List<Album> {
+        // casi siempre te piden los de toda tu música, la misma lista: se hace una vez
+        albumesDe?.let { (l, r) -> if (l === lista) return r }
+        val r = lista.groupBy { it.albumId }.map { (id, cs) ->
             Album(id, cs.first().album, cs.groupingBy { it.artistaPrincipal }.eachCount().maxByOrNull { it.value }?.key.orEmpty(),
                 cs.sortedWith(compareBy({ it.pista }, { it.titulo.lowercase() })))
         }.sortedBy { normal(it.titulo) }
+        albumesDe = lista to r
+        return r
+    }
 
-    fun artistas(lista: List<Cancion>): List<Artista> =
-        lista.groupBy { it.artistaPrincipal }.map { (n, cs) -> Artista(n, cs) }.sortedBy { normal(it.nombre) }
+    fun artistas(lista: List<Cancion>): List<Artista> {
+        artistasDe?.let { (l, r) -> if (l === lista) return r }
+        val r = lista.groupBy { it.artistaPrincipal }.map { (n, cs) -> Artista(n, cs) }.sortedBy { normal(it.nombre) }
+        artistasDe = lista to r
+        return r
+    }
+
+    @Volatile private var albumesDe: Pair<List<Cancion>, List<Album>>? = null
+    @Volatile private var artistasDe: Pair<List<Cancion>, List<Artista>>? = null
 
     fun carpetas(lista: List<Cancion>): List<Carpeta> =
         lista.groupBy { it.carpeta }.map { (ruta, cs) ->
             Carpeta(ruta, ruta.substringAfterLast('/').ifBlank { "Almacenamiento" }, cs)
         }.sortedBy { normal(it.nombre) }
 
-    /** Lo que se escribe en el buscador contra título, artista y álbum (sin tildes ni mayúsculas). */
+    /**
+     * Lo que se escribe en el buscador contra título, artista y álbum (sin tildes ni mayúsculas). Rápido aunque
+     * tengas miles de canciones: el texto de cada una ya preparado se guarda (ver [indice]) y no se rehace en cada letra.
+     */
     fun buscar(lista: List<Cancion>, texto: String): List<Cancion> {
         val q = normal(texto)
         if (q.isBlank()) return emptyList()
         val palabras = q.split(' ').filter { it.isNotBlank() }
+        val ind = indice(lista)
         return lista.filter { c ->
-            val todo = normal("${c.titulo} ${c.artista} ${c.album}")
+            val todo = ind[c.id]?.todo ?: return@filter false
             palabras.all { todo.contains(it) }
-        }.sortedByDescending { if (normal(it.titulo).startsWith(q)) 2 else if (normal(it.artista).startsWith(q)) 1 else 0 }
+        }.sortedByDescending { c ->
+            val i = ind[c.id]
+            if (i?.titulo?.startsWith(q) == true) 2 else if (i?.artista?.startsWith(q) == true) 1 else 0
+        }
+    }
+
+    /** El texto de búsqueda de una canción, ya sin tildes ni mayúsculas. */
+    private class Clave(val todo: String, val titulo: String, val artista: String)
+
+    @Volatile
+    private var indiceDe: Pair<List<Cancion>, Map<Long, Clave>>? = null
+
+    /** Las claves de búsqueda de [lista] (se rehacen solo si cambia la lista: al llegar o quitarse canciones). */
+    private fun indice(lista: List<Cancion>): Map<Long, Clave> {
+        indiceDe?.let { (l, m) -> if (l === lista) return m }
+        val m = HashMap<Long, Clave>(lista.size * 2)
+        for (c in lista) m[c.id] = Clave(normal("${c.titulo} ${c.artista} ${c.album}"), normal(c.titulo), normal(c.artista))
+        indiceDe = lista to m
+        return m
     }
 
     private val ADORNO = Regex(
@@ -119,12 +158,26 @@ object Biblioteca {
     /** La misma canción aunque venga de sitios distintos: «Hecho para ti (Video Oficial)» de «Latin Mafia» y
      *  «Hecho para ti» de «LATIN MAFIA, Humbe» dan la misma clave (un remix o un directo siguen siendo otra). */
     fun mismaCancion(titulo: String, artista: String): String =
-        normal(titulo.replace(ADORNO, "").ifBlank { titulo }) + "|" + normal(principal(artista))
+        mismas.getOrPut2("$titulo\u0000$artista") { normal(titulo.replace(ADORNO, "").ifBlank { titulo }) + "|" + normal(principal(artista)) }
 
     fun principal(artista: String): String =
-        artista.split(",", "&", " feat.", " ft.", " x ", " X ", ";", " y ").first().trim().ifBlank { artista }
+        principales.getOrPut2(artista) { artista.split(",", "&", " feat.", " ft.", " x ", " X ", ";", " y ").first().trim().ifBlank { artista } }
 
     fun normal(s: String): String =
-        Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
-            .replace(Regex("[^a-z0-9ñ ]"), " ").replace(Regex(" +"), " ").trim()
+        normales.getOrPut2(s) { Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(MARCAS, "").replace(RAROS, " ").replace(ESPACIOS, " ").trim() }
+
+    // Lo de arriba se pide miles de veces (Eco, Olimpo, juntar lo de tus aparatos, cada artista…) y con las mismas
+    // palabras: se calcula una vez y se recuerda. Antes, cada 15 s de música se rehacía todo en el hilo de la ventana
+    // y daba tirones al bajar. (Si se llenan, se vacían: son solo atajos.)
+    private val mismas = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val principales = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val normales = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private inline fun java.util.concurrent.ConcurrentHashMap<String, String>.getOrPut2(k: String, hacer: () -> String): String {
+        get(k)?.let { return it }
+        if (size > 60_000) clear()
+        val v = hacer()
+        put(k, v)
+        return v
+    }
 }

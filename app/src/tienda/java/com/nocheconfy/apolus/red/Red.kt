@@ -15,6 +15,8 @@ object Red {
 
     suspend fun canal(url: String): CanalRed = throw FalloRed("Esta versión de Apolus no tiene internet")
 
+    suspend fun artista(a: ArtistaRed): PerfilArtista = throw FalloRed("Esta versión de Apolus no tiene internet")
+
     suspend fun mezcla(video: String): List<Cancion> = emptyList()
 
     suspend fun cancionPara(titulo: String, artista: String): Cancion? = null
@@ -27,6 +29,8 @@ object Red {
 
     suspend fun listaSpotify(enlace: String): com.nocheconfy.apolus.datos.Spotify.Lista =
         throw FalloRed("Traer una lista por su enlace solo está en tu versión personal de Apolus")
+
+    suspend fun portadaSpotify(uri: String): String? = null
 
     suspend fun lista(url: String, maximo: Int = 120): List<Cancion> = emptyList()
 

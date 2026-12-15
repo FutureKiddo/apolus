@@ -36,6 +36,7 @@ import com.nocheconfy.apolus.R
 import com.nocheconfy.apolus.datos.Cancion
 import com.nocheconfy.apolus.datos.uri
 import java.io.File
+import kotlinx.coroutines.launch
 import kotlin.math.PI
 
 /** En el móvil, el Context de Android. */
@@ -47,7 +48,10 @@ val LocalContexto: ProvidableCompositionLocal<Context> get() = LocalContext
 object Dispositivo {
     /** el diseño de escritorio (barra lateral, barra de reproducción abajo) con la ventana ancha */
     const val escritorio = false
-    const val nombre = "móvil"
+    /** «móvil» o, en una tablet (pantalla de 600 dp o más por su lado corto), «tablet». */
+    val nombre: String by lazy {
+        if (android.content.res.Resources.getSystem().configuration.smallestScreenWidthDp >= 600) "tablet" else "móvil"
+    }
 }
 
 object Reloj {
@@ -70,6 +74,26 @@ fun MantenerEncendida(si: Boolean) {
     DisposableEffect(si) {
         if (si) v.keepScreenOn = true
         onDispose { if (si) v.keepScreenOn = false }
+    }
+}
+
+/**
+ * Pantalla completa (el reproductor en la tablet): mientras [si], sin la barra de estado ni la de abajo; deslizando
+ * desde el borde salen un momento.
+ */
+@Composable
+fun SinBarras(si: Boolean) {
+    val v = LocalView.current
+    DisposableEffect(si) {
+        var c: Context = v.context
+        while (c !is android.app.Activity && c is android.content.ContextWrapper) c = c.baseContext
+        val ventana = (c as? android.app.Activity)?.window
+        val mando = ventana?.let { androidx.core.view.WindowCompat.getInsetsController(it, v) }
+        if (si && mando != null) {
+            mando.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            mando.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { if (si) mando?.show(androidx.core.view.WindowInsetsCompat.Type.systemBars()) }
     }
 }
 
@@ -97,6 +121,13 @@ class Cajon(private val p: SharedPreferences) {
 object Almacen {
     fun abrir(ctx: Contexto, nombre: String) = Cajon(ctx.applicationContext.getSharedPreferences(nombre, Context.MODE_PRIVATE))
 }
+
+/** Comparte un texto (tu código de amigo) con la hoja de compartir. False si no se ha podido (entonces se copia). */
+fun compartirTexto(ctx: Contexto, texto: String): Boolean = runCatching {
+    val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, texto)
+    ctx.startActivity(android.content.Intent.createChooser(i, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    true
+}.getOrDefault(false)
 
 /** En el móvil, el desenfoque de verdad llega con Android 12. */
 val desenfoqueReal: Boolean get() = Build.VERSION.SDK_INT >= 31
@@ -193,6 +224,74 @@ fun rememberElegirArchivos(alElegir: (List<Pair<String, () -> java.io.InputStrea
     return { lanzar.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/json", "application/octet-stream", "*/*")) }
 }
 
+/**
+ * El selector de fotos de Android (para tu foto de perfil): devuelve cómo abrirlo. La foto llega girada como toca
+ * (Android lee el giro de la cámara) y como mucho de 1600 px.
+ */
+@Composable
+fun rememberElegirFoto(alElegir: (ImageBitmap) -> Unit): () -> Unit {
+    val ctx = LocalContext.current
+    val accion = androidx.compose.runtime.rememberUpdatedState(alElegir)
+    val alcance = androidx.compose.runtime.rememberCoroutineScope()
+    val lanzar = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        alcance.launch {
+            val img = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { abrirFoto(ctx, uri) }.getOrNull() }
+            if (img != null) accion.value(img) else com.nocheconfy.apolus.ui.Avisos.decir("No se ha podido abrir esa foto")
+        }
+    }
+    return {
+        lanzar.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+}
+
+private fun abrirFoto(ctx: Context, uri: android.net.Uri): ImageBitmap {
+    val origen = android.graphics.ImageDecoder.createSource(ctx.contentResolver, uri)
+    val b = android.graphics.ImageDecoder.decodeBitmap(origen) { d, info, _ ->
+        val w = info.size.width
+        val h = info.size.height
+        val k = maxOf(w, h) / 1600f
+        if (k > 1f) d.setTargetSize((w / k).toInt().coerceAtLeast(1), (h / k).toInt().coerceAtLeast(1))
+        d.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+    }
+    return b.asImageBitmap()
+}
+
+/**
+ * Un aviso de Amigos (alguien te pide amistad, o te ha aceptado): una notificación que abre Amigos. [clave]: la misma
+ * clave sustituye al aviso anterior. Sin permiso para notificar, nada.
+ */
+fun avisoAmigos(ctx: Contexto, titulo: String, texto: String, clave: String, foto: ImageBitmap?) {
+    if (Build.VERSION.SDK_INT >= 33 &&
+        ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
+    val nm = ctx.getSystemService(android.app.NotificationManager::class.java) ?: return
+    if (nm.getNotificationChannel("amigos") == null) {
+        nm.createNotificationChannel(
+            android.app.NotificationChannel("amigos", "Amigos", android.app.NotificationManager.IMPORTANCE_DEFAULT).apply {
+                description = "Cuando alguien te pide amistad o acepta la tuya"
+            }
+        )
+    }
+    val abrir = android.app.PendingIntent.getActivity(
+        ctx, 41,
+        android.content.Intent(ctx, com.nocheconfy.apolus.MainActivity::class.java)
+            .putExtra("abrir", "amigos")
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+    val n = androidx.core.app.NotificationCompat.Builder(ctx, "amigos")
+        .setSmallIcon(R.drawable.ic_aviso_amigos)
+        .setContentTitle(titulo)
+        .setContentText(texto)
+        .setColor(0xFFE58FB4.toInt())
+        .setCategory(androidx.core.app.NotificationCompat.CATEGORY_SOCIAL)
+        .setContentIntent(abrir)
+        .setAutoCancel(true)
+        .apply { foto?.let { setLargeIcon(it.asAndroidBitmap()) } }
+        .build()
+    runCatching { nm.notify(clave.hashCode(), n) }
+}
+
 /** Lo que tienes copiado (para «Pegar»), si es texto. */
 fun textoCopiado(ctx: Contexto): String? = runCatching {
     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -238,9 +337,49 @@ object Imagenes {
     fun deCancion(ctx: Contexto, c: Cancion, lado: Int): ImageBitmap? =
         ctx.contentResolver.loadThumbnail(c.uri, Size(lado, lado), null).asImageBitmap()
 
+    /** Una imagen guardada entera (sin recortar), como mucho de [max] px de lado (el banner de una lista). */
+    fun ancha(f: File, max: Int): ImageBitmap? = runCatching {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, o)
+        var muestra = 1
+        while (maxOf(o.outWidth, o.outHeight) / (muestra * 2) >= max) muestra *= 2
+        val b = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = muestra }) ?: return null
+        val k = minOf(1f, max / maxOf(b.width, b.height).toFloat())
+        (if (k < 1f) Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true) else b).asImageBitmap()
+    }.getOrNull()
+
+    /** [img] entera como JPEG, como mucho de [max] px de lado (para guardar el banner de una lista). */
+    fun jpeg(img: ImageBitmap, max: Int, calidad: Int = 86): ByteArray {
+        var b = img.asAndroidBitmap()
+        val k = minOf(1f, max / maxOf(b.width, b.height).toFloat())
+        if (k < 1f) b = Bitmap.createScaledBitmap(b, (b.width * k).toInt().coerceAtLeast(1), (b.height * k).toInt().coerceAtLeast(1), true)
+        return java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, calidad, it) }.toByteArray()
+    }
+
     /** La misma imagen reducida a [lado]×[lado] (para sacarle los colores). */
     fun escalar(img: ImageBitmap, lado: Int): ImageBitmap =
         Bitmap.createScaledBitmap(img.asAndroidBitmap(), lado, lado, true).asImageBitmap()
+
+    /**
+     * El cuadrado ([x], [y], [lado], en píxeles de [img]) como JPEG de [fin]×[fin] (tu foto de perfil). Se reduce a la
+     * mitad mientras sobre, que se ve más fino que de golpe; lo transparente queda oscuro.
+     */
+    fun jpegCuadrado(img: ImageBitmap, x: Float, y: Float, lado: Float, fin: Int, calidad: Int = 86): ByteArray {
+        var b = img.asAndroidBitmap()
+        var sx = x
+        var sy = y
+        var sl = lado
+        while (sl / 2f >= fin && b.width >= 4 && b.height >= 4) {
+            b = Bitmap.createScaledBitmap(b, b.width / 2, b.height / 2, true)
+            sx /= 2f; sy /= 2f; sl /= 2f
+        }
+        val sale = Bitmap.createBitmap(fin, fin, Bitmap.Config.ARGB_8888)
+        val lienzo = android.graphics.Canvas(sale)
+        lienzo.drawColor(0xFF1E1E21.toInt())
+        val src = android.graphics.Rect(sx.toInt(), sy.toInt(), (sx + sl).toInt(), (sy + sl).toInt())
+        lienzo.drawBitmap(b, src, android.graphics.Rect(0, 0, fin, fin), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        return java.io.ByteArrayOutputStream().also { sale.compress(Bitmap.CompressFormat.JPEG, calidad, it) }.toByteArray()
+    }
 
     private fun cuadrada(b: Bitmap?, t: Int): ImageBitmap? {
         b ?: return null

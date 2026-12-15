@@ -58,6 +58,23 @@ object Marco {
     @Suppress("FunctionName")
     private interface Dwm : StdCallLibrary {
         fun DwmExtendFrameIntoClientArea(hwnd: Pointer, margenes: IntArray): Int
+        fun DwmSetWindowAttribute(hwnd: Pointer, atributo: Int, valor: IntArray, tam: Int): Int
+    }
+
+    /** En pantalla completa (el reproductor): ni bordes para redimensionar ni barra para arrastrar. */
+    @Volatile var completa = false
+        private set
+
+    /** Entra o sale de la pantalla completa: además, sin las esquinas redondeadas ni el borde fino de Windows 11. */
+    fun pantallaCompleta(hwnd: Long, si: Boolean) {
+        completa = si
+        runCatching {
+            val dwm = Native.load("dwmapi", Dwm::class.java)
+            // DWMWA_WINDOW_CORNER_PREFERENCE: 1 = sin redondear; 0 = lo que decida Windows
+            dwm.DwmSetWindowAttribute(Pointer(hwnd), 33, intArrayOf(if (si) 1 else 0), 4)
+            // DWMWA_BORDER_COLOR: ninguno (0xFFFFFFFE) o el de Windows (0xFFFFFFFF)
+            dwm.DwmSetWindowAttribute(Pointer(hwnd), 34, intArrayOf(if (si) 0xFFFFFFFE.toInt() else 0xFFFFFFFF.toInt()), 4)
+        }
     }
 
     private interface Procedimiento : StdCallLibrary.StdCallCallback {
@@ -92,7 +109,7 @@ object Marco {
     private fun atender(hwnd: Pointer, msg: Int, wParam: Long, lParam: Long): Long {
         when (msg) {
             0x0083 -> if (wParam != 0L) { // WM_NCCALCSIZE: todo es de Apolus
-                if (u32.IsZoomed(hwnd)) {
+                if (u32.IsZoomed(hwnd) && !completa) {
                     // maximizada, Windows la saca unos píxeles por cada lado: se meten para que no se corte nada
                     val dpi = u32.GetDpiForWindow(hwnd).takeIf { it > 0 } ?: 96
                     val f = u32.GetSystemMetricsForDpi(32 /* SM_CXFRAME */, dpi) + u32.GetSystemMetricsForDpi(92 /* SM_CXPADDEDBORDER */, dpi)
@@ -146,6 +163,7 @@ object Marco {
 
     /** Qué hay bajo el ratón: un borde para redimensionar, la barra para arrastrar o lo de Apolus. */
     private fun quePunto(hwnd: Pointer, lParam: Long): Long {
+        if (completa) return 1 // HTCLIENT: todo es de Apolus
         val x = (lParam and 0xFFFF).toShort().toInt()
         val y = ((lParam shr 16) and 0xFFFF).toShort().toInt()
         val r = IntArray(4)

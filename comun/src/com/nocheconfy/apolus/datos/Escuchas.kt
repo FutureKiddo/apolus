@@ -51,6 +51,15 @@ object Escuchas {
     /** cuándo se borró todo por última vez (se pasa a los demás: borrar en uno borra en todos) */
     private var limpieza = 0L
 
+    /** Sube cada vez que cambia lo de los otros aparatos (para no volver a juntarlo si no ha cambiado: ver [juntar]). */
+    private var cambioAjenas = 0L
+    private var hechoCambio = -1L
+    private var hechoCon: List<Cancion>? = null
+    private var hechoSpotify = false
+    /** Lo de los otros aparatos ya juntado con tus canciones, y su tiempo. */
+    private var deOtros: Map<Long, Escucha> = emptyMap()
+    private var totalOtros = 0L
+
     @Synchronized
     fun cargar(ctx: Contexto) {
         if (cargado) return
@@ -85,6 +94,7 @@ object Escuchas {
     /** Lee las tres formas en que se ha guardado: la de ahora, la de la beta (por «origenes») y la primera. */
     private fun leer(j: JSONObject) {
         mias.clear(); ajenas.clear()
+        cambioAjenas++
         limpieza = j.optLong("limpieza")
         when {
             j.optInt("formato") >= 2 -> {
@@ -145,6 +155,7 @@ object Escuchas {
     fun borrar() {
         Diario.borrar()
         mias.clear(); ajenas.clear()
+        cambioAjenas++
         miTotal = 0
         limpieza = System.currentTimeMillis()
         _version.value = _version.value + 1
@@ -178,6 +189,7 @@ object Escuchas {
         ajenas[id] = Ajena(maxOf(System.currentTimeMillis(), (ajenas[id]?.v ?: 0) + 1), nombre, 0, canciones.orEmpty().associate { c ->
             c.clave to Entrada(c.veces, c.ultima, c.ms, c.titulo, c.artista, c.red, c.portada, c.duracion)
         })
+        cambioAjenas++
         // sube la versión para que el Enlace lo pase a los demás
         _version.value = _version.value + 1
         juntar()
@@ -221,6 +233,7 @@ object Escuchas {
             // en otro aparato se borró todo: aquí también
             limpieza = suya
             mias.clear(); ajenas.clear(); miTotal = 0
+            cambioAjenas++
             _version.value = _version.value + 1
             cambio = true
         }
@@ -232,41 +245,58 @@ object Escuchas {
             val antes = ajenas[id]
             if (antes != null && antes.v >= v) continue
             ajenas[id] = Ajena(v, o.optString("nombre"), o.optLong("total"), tabla(o.optJSONObject("canciones")))
+            cambioAjenas++
             cambio = true
         }
         if (cambio) { juntar(); guardar() }
         return cambio
     }
 
-    /** Lo que se ve: lo de este aparato más lo de los demás, con sus canciones juntas con las de aquí. */
+    /**
+     * Lo que se ve: lo de este aparato más lo de los demás, con sus canciones juntas con las de aquí. Lo de los demás
+     * (recorrer toda tu música para reconocer sus canciones) solo se rehace si ha cambiado algo suyo, tu música u
+     * Op.spotifyCuenta: antes se rehacía cada 15 s de música, en el hilo de la ventana, y daba tirones al bajar.
+     */
     private fun juntar() {
-        val m = HashMap<Long, Escucha>()
-        fun sumarA(id: Long, e: Entrada) {
+        val todas = Biblioteca.canciones.value
+        val spotify = Op.spotifyCuenta.v
+        if (hechoCambio != cambioAjenas || hechoCon !== todas || hechoSpotify != spotify) {
+            hechoCambio = cambioAjenas; hechoCon = todas; hechoSpotify = spotify
+            juntarOtros(todas, spotify)
+        }
+        val m = HashMap<Long, Escucha>(deOtros.size + mias.size + 16)
+        m.putAll(deOtros)
+        for ((id, e) in mias) {
             val a = m[id]
             m[id] = if (a == null) Escucha(e.n, e.u, e.ms) else Escucha(a.veces + e.n, maxOf(a.ultima, e.u), a.ms + e.ms)
         }
-        for ((id, e) in mias) sumarA(id, e)
-        var total = miTotal
+        _datos.value = m
+        _total.value = miTotal + totalOtros
+    }
+
+    private fun juntarOtros(todas: List<Cancion>, spotify: Boolean) {
+        val m = HashMap<Long, Escucha>()
+        var total = 0L
         if (ajenas.isNotEmpty()) {
-            val todas = Biblioteca.canciones.value
             val indice = todas.groupBy { clave(it.titulo, it.artista) }
             // «Hecho para ti (Video Oficial)» de «Latin Mafia» es la misma que «Hecho para ti» de «LATIN MAFIA, Humbe»
             val parecidas = todas.groupBy { Biblioteca.mismaCancion(it.titulo, it.artista) }
             for ((quien, a) in ajenas) {
                 // lo de Spotify, solo si quieres que cuente (Op.spotifyCuenta)
-                if (quien == SPOTIFY && !Op.spotifyCuenta.v) continue
+                if (quien == SPOTIFY && !spotify) continue
                 total += a.total.coerceAtLeast(0)
                 for (e in a.canciones.values) {
                     val id = e.r?.let { deInternet(it, e) }
                         ?: indice[clave(e.t, e.a)]?.firstOrNull()?.id
                         ?: parecidas[Biblioteca.mismaCancion(e.t, e.a)]?.firstOrNull()?.id
                         ?: continue  // no la tienes aquí: cuenta en el tiempo total, pero no sale en las listas
-                    sumarA(id, e)
+                    val x = m[id]
+                    m[id] = if (x == null) Escucha(e.n, e.u, e.ms) else Escucha(x.veces + e.n, maxOf(x.ultima, e.u), x.ms + e.ms)
                 }
             }
         }
-        _datos.value = m
-        _total.value = total
+        deOtros = m
+        totalOtros = total
     }
 
     /**
@@ -289,6 +319,17 @@ object Escuchas {
     /** Cada canción una sola vez, para las listas (Eco, Olimpo, «Tú», las mezclas): las versiones de la misma (el vídeo
      *  y el audio de YouTube, la tuya y la de internet…) se suman, y se enseña la que más has puesto. */
     fun porCancion(m: Map<Long, Escucha> = datos.value): List<Pair<Cancion, Escucha>> {
+        // Inicio, la barra de la izquierda, «Tú», las mezclas… lo piden a la vez con lo mismo: se hace una vez
+        val todas = Biblioteca.canciones.value
+        porCancionDe?.let { (mm, t, r) -> if (mm === m && t === todas) return r }
+        val r = agrupar(m)
+        porCancionDe = Triple(m, todas, r)
+        return r
+    }
+
+    @Volatile private var porCancionDe: Triple<Map<Long, Escucha>, List<Cancion>, List<Pair<Cancion, Escucha>>>? = null
+
+    private fun agrupar(m: Map<Long, Escucha>): List<Pair<Cancion, Escucha>> {
         val grupos = LinkedHashMap<String, MutableList<Pair<Cancion, Escucha>>>()
         for ((id, e) in m) {
             val c = Biblioteca.cancion(id) ?: continue
@@ -313,24 +354,32 @@ object Escuchas {
 
     /** Al cambiar tu música (las de otro aparato que antes no estaban aquí ya pueden juntarse). */
     @Synchronized
-    fun rehacer() { if (ajenas.isNotEmpty()) juntar() }
+    fun rehacer() { if (ajenas.isNotEmpty()) { cambioAjenas++; juntar() } }
 
     private fun clave(t: String, a: String) = Biblioteca.normal(t) + "|" + Biblioteca.normal(Biblioteca.principal(a))
 
-    private fun archivoJson(): JSONObject {
+    private fun archivoJson(): JSONObject = archivoJson(mias, ajenas, _version.value, miTotal, limpieza)
+
+    private fun archivoJson(mias: Map<Long, Entrada>, ajenas: Map<String, Ajena>, v: Long, total: Long, limpieza: Long): JSONObject {
         val aj = JSONObject()
         for ((id, a) in ajenas) aj.put(id, JSONObject().put("v", a.v).put("nombre", a.nombre).put("total", a.total).put("canciones", jsonDe(a.canciones)))
-        return JSONObject().put("formato", 2).put("v", _version.value).put("total", miTotal).put("canciones", jsonDe(mias))
+        return JSONObject().put("formato", 2).put("v", v).put("total", total).put("canciones", jsonDe(mias))
             .put("ajenas", aj).put("limpieza", limpieza)
     }
 
+    /** Se guarda en segundo plano (ver Guardado): aquí se apunta cada 15 s mientras suena la música. */
     private fun guardar() {
-        val f = archivo ?: return
-        try {
+        if (archivo == null) return
+        Guardado.hacer("escuchas") {
+            // una foto de lo de ahora (rápida) y el archivo se hace fuera, sin parar a quien apunte entretanto
+            val (f, foto) = synchronized(this) {
+                val f = archivo ?: return@hacer
+                f to Triple(HashMap(mias), LinkedHashMap(ajenas), longArrayOf(_version.value, miTotal, limpieza))
+            }
+            val (m, a, n) = foto
             val tmp = File(f.parentFile, "escuchas.json.tmp")
-            tmp.writeText(archivoJson().toString())
+            tmp.writeText(archivoJson(m, a, n[0], n[1], n[2]).toString())
             reemplazar(tmp, f)
-        } catch (e: Exception) {
         }
     }
 }

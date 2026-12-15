@@ -37,6 +37,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -69,29 +72,57 @@ fun cuandoSeRenueva(): String {
     return when { dias <= 0 -> "hoy"; dias == 1 -> "mañana"; else -> "en $dias días" }
 }
 
-/** El mosaico de una mezcla: 4 portadas de artistas distintos y su nombre encima, sobre un velo oscuro abajo. */
+/**
+ * La portada de una mezcla (0.17, como las «Mix diario» pero nuestra): la carátula de su artista a todo lo ancho, que
+ * abajo se funde en un color (el de la carátula en las de un artista, uno propio por onda y violeta en «Descubre»), con
+ * una etiqueta arriba y su nombre en grande. Sin nombre (en las cabeceras y la barra del PC), la carátula con una franja
+ * de su color abajo.
+ */
 @Composable
 fun PortadaMezcla(m: Mezclas.Mezcla, modifier: Modifier, conNombre: Boolean = true, forma: androidx.compose.ui.graphics.Shape = esquinas(20)) {
-    val cuatro = remember(m.id) {
-        val r = mutableListOf<Cancion>()
-        for (c in m.canciones) { if (r.none { it.artistaPrincipal == c.artistaPrincipal }) r += c; if (r.size == 4) break }
-        while (r.size < 4 && m.canciones.isNotEmpty()) r += m.canciones[r.size % m.canciones.size]
-        r
+    // el icono que le has puesto (o la carátula que tenía en Spotify), si lo tiene
+    val aspecto by com.nocheconfy.apolus.datos.AspectoListas.datos.collectAsState()
+    val propio = aspecto[m.id]?.icono
+    if (propio != null) {
+        Box(modifier.clip(forma)) {
+            ImagenAspecto(propio, Modifier.fillMaxSize(), forma, lado = 320)
+            if (conNombre && !propio.startsWith("url:")) NombreMezcla(m.titulo)
+        }
+        return
+    }
+    // la canción que da la cara: en la de un artista, una suya
+    val cara = remember(m.id) {
+        val de = m.de.substringAfter(':').trim()
+        m.canciones.firstOrNull { de.isNotEmpty() && it.artistaPrincipal.equals(de, ignoreCase = true) } ?: m.canciones.firstOrNull()
+    }
+    val tinte by rememberTinte(cara, Color(0xFF4A4A52))
+    val color = when (m.tipo) {
+        "descubrir" -> Color(0xFF6D4FD1)
+        "onda" -> COLORES_DIBUJO[(m.de.ifBlank { m.titulo }.hashCode() and 0x7fffffff) % COLORES_DIBUJO.size]
+        else -> lerp(tinte, Color.Black, 0.25f)
     }
     Box(modifier.clip(forma).background(A.VidrioFuerte)) {
-        Column(Modifier.fillMaxSize()) {
-            for (fila in 0..1) Row(Modifier.weight(1f).fillMaxWidth()) {
-                for (col in 0..1) cuatro.getOrNull(fila * 2 + col)?.let { c -> Portada(c, Modifier.weight(1f).fillMaxSize(), lado = 160, forma = RoundedCornerShape(0.dp)) }
-            }
-        }
+        Portada(cara, Modifier.fillMaxSize(), lado = 320, forma = RoundedCornerShape(0.dp))
         if (conNombre) {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.78f))))
-            // la palabra más larga tiene que caber entera (nunca «Descubrimien-to»)
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 0.62f to color.copy(alpha = 0.72f), 1f to color)))
+            val etiqueta = when (m.tipo) { "descubrir" -> "NUEVO"; "onda" -> "ONDA"; else -> "MEZCLA" }
+            Text(etiqueta, style = cuerpo(9, Color.White, FontWeight.Bold), letterSpacing = 1.6.sp,
+                modifier = Modifier.align(Alignment.TopStart).padding(9.dp).clip(RoundedCornerShape(6.dp)).background(color).padding(horizontal = 7.dp, vertical = 3.dp))
             val larga = m.titulo.split(' ').maxOfOrNull { it.length } ?: 0
-            Text(m.titulo, style = titulo(if (larga <= 9) 20 else if (larga <= 12) 17 else 15), color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.align(Alignment.BottomStart).padding(12.dp))
-        }
+            Text(m.titulo, style = titulo(if (larga <= 8) 22 else if (larga <= 12) 18 else 15), color = Color.White, maxLines = 2,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.align(Alignment.BottomStart).padding(horizontal = 12.dp, vertical = 11.dp))
+        } else Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().fillMaxHeight(0.1f).background(color))
     }
+}
+
+/** El nombre de una mezcla abajo de su portada, sobre un velo oscuro. */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.NombreMezcla(titulo: String) {
+    Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.78f))))
+    // la palabra más larga tiene que caber entera (nunca «Descubrimien-to»)
+    val larga = titulo.split(' ').maxOfOrNull { it.length } ?: 0
+    Text(titulo, style = titulo(if (larga <= 9) 20 else if (larga <= 12) 17 else 15), color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.align(Alignment.BottomStart).padding(12.dp))
 }
 
 @Composable
@@ -149,7 +180,7 @@ fun FilaMezclas(nav: Navegacion) {
     Column(Modifier.padding(top = 30.dp)) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
-                Text(if (vivas.isEmpty()) "Hechas para ti" else "Se renuevan ${cuandoSeRenueva()}", style = cuerpo(13, A.Tenue), maxLines = 1)
+                Text(if (vivas.isEmpty()) "Hechas para ti" else "Se renuevan ${cuandoSeRenueva()}", style = cuerpo(13, A.Rotulo, FontWeight.Medium), maxLines = 1)
                 Text("Tus mezclas", style = titulo(23), maxLines = 1)
             }
             listOf(Ic.Atras to -1, Ic.Derecha to 1).forEachIndexed { i, (ic, s) ->

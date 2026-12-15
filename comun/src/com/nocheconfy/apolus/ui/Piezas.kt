@@ -107,11 +107,11 @@ fun BotonIcono(icono: ImageVector, descripcion: String, modifier: Modifier = Mod
 fun BotonPastilla(texto: String, icono: ImageVector? = null, blanco: Boolean = true, modifier: Modifier = Modifier, alTocar: () -> Unit) {
     Row(
         modifier.height(48.dp).pulsable(hundir = 0.95f, crecer = 1.03f, alTocar = alTocar).clip(RoundedCornerShape(24.dp))
-            .background(if (blanco) Color.White else A.VidrioFuerte).padding(horizontal = 20.dp),
+            .background(if (blanco) A.Acento else A.VidrioFuerte).padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (icono != null) Icon(icono, null, Modifier.size(19.dp), tint = if (blanco) Color.Black else A.Texto)
-        Text(texto, style = cuerpo(16, if (blanco) Color.Black else A.Texto, FontWeight.SemiBold))
+        if (icono != null) Icon(icono, null, Modifier.size(19.dp), tint = if (blanco) A.SobreAcento else A.Texto)
+        Text(texto, style = cuerpo(16, if (blanco) A.SobreAcento else A.Texto, FontWeight.SemiBold))
     }
 }
 
@@ -123,7 +123,7 @@ fun Encabezado(kicker: String, nombre: String, modifier: Modifier = Modifier, al
         verticalAlignment = Alignment.Bottom,
     ) {
         Column {
-            Text(kicker, style = cuerpo(13, A.Tenue))
+            Text(kicker, style = cuerpo(13, A.Rotulo, FontWeight.Medium))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(nombre, style = titulo(23), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                 if (alTocar != null) Icon(Ic.Derecha, null, Modifier.padding(start = 4.dp).size(18.dp), tint = A.Tenue)
@@ -223,7 +223,8 @@ fun FilaCancion(c: Cancion, sonando: Boolean, modifier: Modifier = Modifier, num
                 .background(if (corrida.value != 0f && !sonando) Color.Black else fondoFila)
                 .hoverable(encima)
                 .pointerInput(der, izq, escritorio) {
-                    if (escritorio) return@pointerInput
+                    // con ratón no se desliza; en la tablet (diseño ancho, pero con el dedo), sí
+                    if (escritorio && !Tactil.si) return@pointerInput
                     detectHorizontalDragGestures(
                         onDragEnd = {
                             val v = corrida.value
@@ -263,12 +264,16 @@ fun FilaCancion(c: Cancion, sonando: Boolean, modifier: Modifier = Modifier, num
                 }
             }
             Column(Modifier.weight(if (ancha) 1.3f else 1f).padding(horizontal = 12.dp)) {
-                Text(c.titulo, style = cuerpo(16, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (ancha) c.artista else "${c.artista} · ${tiempo(c.duracion)}", style = cuerpo(13, A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(c.titulo, style = cuerpo(16, if (sonando) A.Acento else A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // en la tabla del PC, cada artista lleva a su página
+                if (ancha) TextoArtistas(c.artista, cuerpo(13, A.Tenue))
+                else Text("${c.artista} · ${tiempo(c.duracion)}", style = cuerpo(13, A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (ancha) {
                 if (!LocalSinAlbum.current) Text(c.album, style = cuerpo(14, A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(end = 16.dp))
+                if (LocalConFecha.current) Text(fechaCorta(c.anadida), style = cuerpo(14, A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.width(128.dp).padding(end = 12.dp))
                 Text(tiempo(c.duracion), style = cuerpo(14, A.Tenue), maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.End,
                     modifier = Modifier.width(52.dp).padding(end = 8.dp))
             }
@@ -297,6 +302,23 @@ fun Ecualizador(modifier: Modifier = Modifier, color: Color = Color.White) {
 fun tiempo(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
     return "%d:%02d".format(s / 60, s % 60)
+}
+
+private val MESES_CORTOS = listOf("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic")
+
+/** Cuándo se añadió, dicho corto: «hoy», «hace 3 días» o «12 dic 2025» (vacío si no se sabe). */
+fun fechaCorta(ms: Long): String {
+    if (ms <= 0) return ""
+    val dias = ((System.currentTimeMillis() - ms) / 86_400_000L).toInt()
+    return when {
+        dias <= 0 -> "Hoy"
+        dias == 1 -> "Ayer"
+        dias < 7 -> "Hace $dias días"
+        else -> {
+            val f = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            "${f.dayOfMonth} ${MESES_CORTOS[f.monthValue - 1]} ${f.year}"
+        }
+    }
 }
 
 /** La posición de la canción, al día (cada 100 ms mientras suena). */
@@ -404,8 +426,8 @@ private fun BarraPuntos(f: Float, color: Color) {
 /** Una pastilla de opción (las pestañas de Biblioteca, Buscar…). */
 @Composable
 fun Pastilla(texto: String, elegida: Boolean, alTocar: () -> Unit) {
-    val fondo by androidx.compose.animation.animateColorAsState(if (elegida) Color.White else A.VidrioFuerte, tween(220, easing = Salida), label = "pastilla")
-    val tinta by androidx.compose.animation.animateColorAsState(if (elegida) Color.Black else A.Texto, tween(220, easing = Salida), label = "tinta")
+    val fondo by androidx.compose.animation.animateColorAsState(if (elegida) A.Acento else A.VidrioFuerte, tween(220, easing = Salida), label = "pastilla")
+    val tinta by androidx.compose.animation.animateColorAsState(if (elegida) A.SobreAcento else A.Texto, tween(220, easing = Salida), label = "tinta")
     Box(
         Modifier.height(38.dp).pulsable(hundir = 0.95f, alTocar = alTocar).clip(RoundedCornerShape(19.dp)).background(fondo)
             .padding(horizontal = 16.dp),
@@ -438,4 +460,16 @@ fun SeguirAlPrincipio(lista: androidx.compose.foundation.lazy.LazyListState, fir
         if (vista[0] !== SinFirma && alPrincipio) lista.requestScrollToItem(0)
         vista[0] = firma
     }
+}
+
+/**
+ * [v], o el de la vez anterior si es igual. Compose compara por instancia lo que se pasa a cada pieza: una lista nueva
+ * con lo mismo (Eco y Olimpo se rehacen cada 15 s de música) la volvía a pintar entera, y eso se notaba al bajar.
+ */
+@Composable
+fun <T> estable(v: T): T {
+    val guardado = androidx.compose.runtime.remember { arrayOfNulls<Any?>(1).also { it[0] = v } }
+    if (guardado[0] != v) guardado[0] = v
+    @Suppress("UNCHECKED_CAST")
+    return guardado[0] as T
 }

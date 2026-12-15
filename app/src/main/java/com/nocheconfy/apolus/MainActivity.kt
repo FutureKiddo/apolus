@@ -57,14 +57,22 @@ class MainActivity : ComponentActivity() {
         )
         super.onCreate(savedInstanceState)
         com.nocheconfy.apolus.datos.Opciones.cargar(this)
+        // 0.17: el laurel de cromo pasa a ser el icono de Apolus (una vez; luego manda lo que elijas en Personalización)
+        if (!com.nocheconfy.apolus.datos.Opciones.si("iconoCromoPuesto", false)) {
+            com.nocheconfy.apolus.datos.Opciones.poner("iconoCromoPuesto", true)
+            if (com.nocheconfy.apolus.datos.Op.icono.v == "Laurel") runCatching { com.nocheconfy.apolus.ui.ponerIcono(this, "Cromo") }
+        }
         Escuchas.cargar(this)
         com.nocheconfy.apolus.datos.Sincronias.cargar(this)
         com.nocheconfy.apolus.datos.Favoritas.cargar(this)
         com.nocheconfy.apolus.datos.EnRed.cargar(this)
         Preferencias.cargar(this)
+        com.nocheconfy.apolus.datos.AspectoListas.cargar(this)
         com.nocheconfy.apolus.sonido.Laboratorio.cargar(this)
         Mando.conectar(this)
         com.nocheconfy.apolus.enlace.Enlace.iniciar(this)
+        com.nocheconfy.apolus.amigos.Amigos.iniciar(applicationContext)
+        com.nocheconfy.apolus.plataforma.RevisarAmigos.seguir(applicationContext)
         recibir(intent)
         setContent { Raiz() }
     }
@@ -80,6 +88,12 @@ class MainActivity : ComponentActivity() {
         if (i?.getBooleanExtra(com.nocheconfy.apolus.musica.WidgetCascos.PEDIR_PERMISO, false) == true) {
             i.removeExtra(com.nocheconfy.apolus.musica.WidgetCascos.PEDIR_PERMISO)
             if (Build.VERSION.SDK_INT >= 31) pedirBluetooth.launch(Manifest.permission.BLUETOOTH_CONNECT)
+            return
+        }
+        // desde un aviso de Amigos (te piden amistad, te han aceptado)
+        if (i?.getStringExtra("abrir") == "amigos") {
+            i.removeExtra("abrir")
+            com.nocheconfy.apolus.ui.AmigosEntrante.abrir = true
             return
         }
         if (i?.action != android.content.Intent.ACTION_SEND) return

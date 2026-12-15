@@ -303,7 +303,7 @@ private fun BoxScope.BotonesLado(s: Sonando, enLetra: Boolean, oculto: Boolean) 
 // ---------------------------------------------------------------- la cola
 
 @Composable
-private fun ListaCola(s: Sonando) {
+internal fun ListaCola(s: Sonando) {
     val siguientes = s.estado.siguientes
     val colaViva = rememberUpdatedState(siguientes)
     val alto = with(LocalDensity.current) { 74.dp.toPx() }
@@ -387,7 +387,7 @@ private fun FilaCola(c: Cancion, sonando: Boolean, sonandoAhora: Boolean, modifi
 
 /** Arriba de la letra el aviso de que es de otra versión; abajo, el panel para sincronizarla. */
 @Composable
-private fun BoxScope.Avisos(c: Cancion, l: Letra, desfase: Long, sincronizando: Boolean, distinta: Boolean, poner: (Boolean) -> Unit) {
+internal fun BoxScope.Avisos(c: Cancion, l: Letra, desfase: Long, sincronizando: Boolean, distinta: Boolean, poner: (Boolean) -> Unit) {
     AnimatedVisibility(sincronizando, Modifier.align(Alignment.BottomCenter), enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
         PanelSincronia(c, desfase) { poner(false) }
     }
@@ -397,7 +397,7 @@ private fun BoxScope.Avisos(c: Cancion, l: Letra, desfase: Long, sincronizando: 
 }
 
 @Composable
-private fun Lineas(l: Letra, pos: State<Long>, desfase: Long, sincronizando: Boolean, tinte: Color, paleta: List<Color>, alTocar: (Linea) -> Unit) {
+internal fun Lineas(l: Letra, pos: State<Long>, desfase: Long, sincronizando: Boolean, tinte: Color, paleta: List<Color>, alTocar: (Linea) -> Unit) {
     val lista = rememberLazyListState()
     val actual by remember(l, desfase) { derivedStateOf { if (l.sincronizada) l.indice(pos.value - desfase) else -1 } }
     val profundidad = Preferencias.profundidad && !sincronizando

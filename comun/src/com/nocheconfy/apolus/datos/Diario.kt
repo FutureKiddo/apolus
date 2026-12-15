@@ -62,21 +62,28 @@ object Diario {
         val a = abierta ?: return
         abierta = null
         val dir = carpeta ?: return
-        File(dir, "abierta.json").delete()
+        guardarAbierta()  // ya no hay: se borra «abierta.json»
         if (a.ms < 5_000) return // un toque sin escuchar de verdad
         val mes = Instant.ofEpochMilli(a.inicio).atZone(ZoneId.systemDefault()).let { "%04d-%02d".format(it.year, it.monthValue) }
         val linea = JSONObject().put("i", a.inicio).put("ms", a.ms).put("id", a.id).put("t", a.t).put("a", a.a)
             .apply { a.r?.let { put("r", it) }; if (a.contada) put("c", 1) }
-        runCatching { File(dir, "$mes.jsonl").appendText(linea.toString() + "\n") }
+        // en segundo plano y en orden (ver Guardado), como «abierta.json»
+        Guardado.hacer { File(dir, "$mes.jsonl").appendText(linea.toString() + "\n") }
     }
 
+    /** «abierta.json» como esté al escribirlo (si ya no hay escucha abierta, se borra), en segundo plano. */
     private fun guardarAbierta() {
-        val a = abierta ?: return
         val dir = carpeta ?: return
-        runCatching {
+        Guardado.hacer("diario") {
+            val texto = synchronized(this) {
+                abierta?.let { a ->
+                    JSONObject().put("id", a.id).put("i", a.inicio).put("u", a.ultima).put("ms", a.ms).put("c", a.contada)
+                        .put("t", a.t).put("a", a.a).apply { a.r?.let { put("r", it) } }.toString()
+                }
+            }
+            if (texto == null) { File(dir, "abierta.json").delete(); return@hacer }
             val tmp = File(dir, "abierta.json.tmp")
-            tmp.writeText(JSONObject().put("id", a.id).put("i", a.inicio).put("u", a.ultima).put("ms", a.ms).put("c", a.contada)
-                .put("t", a.t).put("a", a.a).apply { a.r?.let { put("r", it) } }.toString())
+            tmp.writeText(texto)
             reemplazar(tmp, File(dir, "abierta.json"))
         }
     }
@@ -111,6 +118,8 @@ object Diario {
     @Synchronized
     fun borrar() {
         abierta = null
-        carpeta?.listFiles()?.forEach { it.delete() }
+        val dir = carpeta ?: return
+        // después de lo que quedaba por escribir (si no, volvería a aparecer)
+        Guardado.hacer { dir.listFiles()?.forEach { it.delete() } }
     }
 }

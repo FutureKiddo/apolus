@@ -121,11 +121,31 @@ object Portadas {
         return IntArray(lado * lado) { p[it % lado, it / lado].toArgb() }
     }
 
+    /** El color de una imagen de internet (la carátula de un álbum o la foto de un artista), como [color]. */
+    suspend fun colorDeUrl(ctx: Contexto, url: String): Int? {
+        coloresUrl[url]?.let { return it }
+        val b = deUrl(ctx, url, 128) ?: return null
+        return withContext(Dispatchers.Default) { colorDe(b) }.also { coloresUrl[url] = it }
+    }
+
+    /** El color de una foto tuya guardada (el banner de una lista). */
+    suspend fun colorDeArchivo(f: java.io.File): Int? {
+        coloresUrl[f.path]?.let { return it }
+        val b = withContext(Dispatchers.IO) { Imagenes.deArchivo(f, 128) } ?: return null
+        return withContext(Dispatchers.Default) { colorDe(b) }.also { coloresUrl[f.path] = it }
+    }
+
+    private val coloresUrl = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
     /** El color de la portada: el más vivo entre los que más salen, aclarado si es muy oscuro. */
     suspend fun color(ctx: Contexto, c: Cancion): Int? {
         colores[c.id]?.let { return it }
         val b = cargar(ctx, c, 128) ?: return null
-        return withContext(Dispatchers.Default) {
+        return withContext(Dispatchers.Default) { colorDe(b) }.also { colores[c.id] = it }
+    }
+
+    private fun colorDe(b: ImageBitmap): Int {
+        run {
             var mejor = 0f
             var elegido = rgb(120, 120, 130)
             val hsv = FloatArray(3)
@@ -141,7 +161,7 @@ object Portadas {
             aHsv(elegido, hsv)
             hsv[2] = hsv[2].coerceIn(0.55f, 0.9f)
             hsv[1] = hsv[1].coerceIn(0.25f, 0.85f)
-            deHsv(hsv).also { colores[c.id] = it }
+            return deHsv(hsv)
         }
     }
 

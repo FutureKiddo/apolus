@@ -22,3 +22,9 @@ respaldo/
 # el ayudante de Windows (C#): solo el código
 pc/sesion/obj/
 pc/sesion/bin/
+
+# pruebas del servidor
+node_modules/
+
+# la clave del servidor de amigos (ver comun/claves-ejemplo)
+comun/claves/

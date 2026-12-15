@@ -54,14 +54,16 @@ class Contexto(val filesDir: File, val cacheDir: File) {
             // las pruebas (--captura, --prueba-…) trabajan sobre una copia: nunca tocan tus escuchas ni tus ajustes
             // las pruebas del Enlace: dos Apolus a la vez, cada uno con su carpeta (una copia; tampoco tocan lo tuyo)
             val propia = System.getProperty("apolus.datos")?.let(::File)
+            // la sesión de amigos no se copia nunca: dos aparatos con la misma sesión se la estropearían el uno al otro
+            val noCopiar = setOf("nube.json", "amigos.json")
             val datos = if (propia != null) propia.also { d ->
-                if (!d.exists()) { d.mkdirs(); reales.listFiles { f -> f.isFile && f.extension == "json" && f.name != "enlace.json" && f.name != "escuchas.json" }?.forEach { it.copyTo(File(d, it.name), true) } }
+                if (!d.exists()) { d.mkdirs(); reales.listFiles { f -> f.isFile && f.extension == "json" && f.name != "enlace.json" && f.name != "escuchas.json" && f.name !in noCopiar }?.forEach { it.copyTo(File(d, it.name), true) } }
             } else if (System.getProperty("apolus.prueba") == null) reales else {
                 val copia = File(cache.parentFile, "prueba")
                 copia.deleteRecursively()
                 copia.mkdirs()
                 // con el id de este aparato: si no, tus escuchas (guardadas a su nombre) parecerían de otro
-                reales.listFiles { f -> f.isFile && (f.extension == "json" || f.name == "dispositivo-id.txt") }?.forEach { it.copyTo(File(copia, it.name), true) }
+                reales.listFiles { f -> f.isFile && (f.extension == "json" || f.name == "dispositivo-id.txt") && f.name !in noCopiar }?.forEach { it.copyTo(File(copia, it.name), true) }
                 copia
             }
             Contexto(datos.apply { mkdirs() }, cache.apply { mkdirs() })
@@ -100,6 +102,10 @@ fun pantalla(): Pantalla {
 /** En el PC la pantalla no se apaga por mirar la letra (Windows ya lo decide). */
 @Composable
 fun MantenerEncendida(si: Boolean) {}
+
+/** En el PC, la pantalla completa la hace la ventana (Main.kt mira PantallaCompleta): aquí no hay barras que esconder. */
+@Composable
+fun SinBarras(si: Boolean) {}
 
 /** «Atrás»: la tecla Esc o el botón de atrás del ratón (el último que se ha puesto manda, como en Android). */
 object Atrases {
@@ -158,6 +164,10 @@ class Cajon(private val f: File) {
         }
     }
 }
+
+/** En el PC no hay hoja de compartir: quien llama lo copia al portapapeles. */
+@Suppress("UNUSED_PARAMETER")
+fun compartirTexto(ctx: Contexto, texto: String): Boolean = false
 
 object Almacen {
     private val abiertos = HashMap<String, Cajon>()
@@ -250,6 +260,34 @@ fun rememberElegirFuente(alElegir: (nombre: String, datos: ByteArray) -> Unit): 
     }
 }
 
+/** El selector de archivos de Windows para tu foto de perfil (girada como toca y como mucho de 1600 px). */
+@Composable
+fun rememberElegirFoto(alElegir: (ImageBitmap) -> Unit): () -> Unit {
+    val accion by rememberUpdatedState(alElegir)
+    return remember {
+        {
+            val inicio = File(System.getProperty("user.home"), "Pictures").takeIf { it.isDirectory } ?: File(System.getProperty("user.home"))
+            val c = javax.swing.JFileChooser(inicio).apply {
+                dialogTitle = "Elegir tu foto"
+                fileFilter = javax.swing.filechooser.FileNameExtensionFilter("Fotos (.jpg, .png, .webp, .gif, .bmp)", "jpg", "jpeg", "png", "webp", "gif", "bmp")
+            }
+            if (c.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
+                val img = runCatching { Imagenes.foto(c.selectedFile.readBytes(), 1600) }.getOrNull()
+                if (img != null) accion(img) else com.nocheconfy.apolus.ui.Avisos.decir("No se ha podido abrir esa foto")
+            }
+        }
+    }
+}
+
+/**
+ * Un aviso de Amigos (alguien te pide amistad, o te ha aceptado): un aviso de Windows desde el icono de la bandeja; al
+ * tocarlo, Amigos. Sin icono en la bandeja, nada (la ventana ya lo enseña).
+ */
+@Suppress("UNUSED_PARAMETER")
+fun avisoAmigos(ctx: Contexto, titulo: String, texto: String, clave: String, foto: ImageBitmap?) {
+    com.nocheconfy.apolus.pc.Bandeja.aviso(titulo, texto) { com.nocheconfy.apolus.ui.AmigosEntrante.abrir = true }
+}
+
 /** El selector de archivos de Windows para tus datos de Spotify (el .zip o sus .json; uno o varios). */
 @Composable
 fun rememberElegirArchivos(alElegir: (List<Pair<String, () -> java.io.InputStream>>) -> Unit): () -> Unit {
@@ -277,6 +315,12 @@ fun textoCopiado(ctx: Contexto): String? = runCatching {
 /** El dibujo del icono de Apolus elegido (los mismos vectores que el móvil). */
 @Composable
 fun IconoApolus(clave: String, modifier: Modifier = Modifier) {
+    if (clave == "Cromo") {
+        // el laurel de cromo es una imagen (un render en 3D), no un dibujo de trazos
+        val img = remember { SkImage.makeFromEncoded(Fuentes::class.java.getResourceAsStream("/iconos/ic_apolus_cromo.png")!!.use { it.readBytes() }).toComposeImageBitmap() }
+        Image(img, "Apolus", modifier)
+        return
+    }
     val densidad = LocalDensity.current
     val nombre = when (clave) {
         "Lira" -> "lira"
@@ -304,6 +348,36 @@ object Imagenes {
 
     fun deBytes(b: ByteArray, lado: Int): ImageBitmap? = runCatching { cuadrada(SkImage.makeFromEncoded(b), lado) }.getOrNull()
 
+    /** Una foto entera (no recortada), girada como dice la cámara (EXIF) y como mucho de [max] px de lado. */
+    fun foto(b: ByteArray, max: Int): ImageBitmap {
+        val codec = org.jetbrains.skia.Codec.makeFromData(org.jetbrains.skia.Data.makeFromBytes(b))
+        val origen = runCatching { codec.encodedOrigin }.getOrDefault(org.jetbrains.skia.EncodedOrigin.TOP_LEFT)
+        val crudo = SkImage.makeFromBitmap(codec.readPixels())
+        val girada = origen in setOf(
+            org.jetbrains.skia.EncodedOrigin.LEFT_TOP, org.jetbrains.skia.EncodedOrigin.RIGHT_TOP,
+            org.jetbrains.skia.EncodedOrigin.RIGHT_BOTTOM, org.jetbrains.skia.EncodedOrigin.LEFT_BOTTOM,
+        )
+        val w = if (girada) crudo.height else crudo.width
+        val h = if (girada) crudo.width else crudo.height
+        val k = minOf(1f, max / maxOf(w, h).toFloat())
+        val sup = Surface.makeRasterN32Premul(maxOf(1, (w * k).toInt()), maxOf(1, (h * k).toInt()))
+        sup.canvas.scale(k, k)
+        sup.canvas.concat(origen.toMatrix(crudo.width, crudo.height))
+        sup.canvas.drawImageRect(crudo, Rect.makeWH(crudo.width.toFloat(), crudo.height.toFloat()),
+            Rect.makeWH(crudo.width.toFloat(), crudo.height.toFloat()), org.jetbrains.skia.FilterMipmap(org.jetbrains.skia.FilterMode.LINEAR, org.jetbrains.skia.MipmapMode.LINEAR), null, true)
+        return sup.makeImageSnapshot().toComposeImageBitmap()
+    }
+
+    /** El cuadrado ([x], [y], [lado], en píxeles de [img]) como JPEG de [fin]×[fin] (tu foto de perfil); lo transparente, oscuro. */
+    fun jpegCuadrado(img: ImageBitmap, x: Float, y: Float, lado: Float, fin: Int, calidad: Int = 86): ByteArray {
+        val s = SkImage.makeFromBitmap(img.asSkiaBitmap())
+        val sup = Surface.makeRasterN32Premul(fin, fin)
+        sup.canvas.clear(0xFF1E1E21.toInt())
+        sup.canvas.drawImageRect(s, Rect.makeXYWH(x, y, lado, lado), Rect.makeWH(fin.toFloat(), fin.toFloat()),
+            org.jetbrains.skia.FilterMipmap(org.jetbrains.skia.FilterMode.LINEAR, org.jetbrains.skia.MipmapMode.LINEAR), null, true)
+        return sup.makeImageSnapshot().encodeToData(org.jetbrains.skia.EncodedImageFormat.JPEG, calidad)!!.bytes
+    }
+
     /** La portada de una canción de tu carpeta de Música: la que lleva dentro o, si no, la de su carpeta (cover.jpg…). */
     fun deCancion(ctx: Contexto, c: Cancion, lado: Int): ImageBitmap? {
         val f = File(c.ruta ?: return null)
@@ -312,6 +386,22 @@ object Imagenes {
         val suelta = listOf("cover.jpg", "folder.jpg", "cover.png", "folder.png", "front.jpg", "AlbumArtSmall.jpg")
             .map { File(dir, it) }.firstOrNull { it.exists() } ?: return null
         return deArchivo(suelta, lado)
+    }
+
+    /** Una imagen guardada entera (sin recortar), como mucho de [max] px de lado (el banner de una lista). */
+    fun ancha(f: File, max: Int): ImageBitmap? = runCatching { foto(f.readBytes(), max) }.getOrNull()
+
+    /** [img] entera como JPEG, como mucho de [max] px de lado (para guardar el banner de una lista). */
+    fun jpeg(img: ImageBitmap, max: Int, calidad: Int = 86): ByteArray {
+        val s = SkImage.makeFromBitmap(img.asSkiaBitmap())
+        val k = minOf(1f, max / maxOf(s.width, s.height).toFloat())
+        val w = maxOf(1, (s.width * k).toInt())
+        val h = maxOf(1, (s.height * k).toInt())
+        val sup = Surface.makeRasterN32Premul(w, h)
+        sup.canvas.clear(0xFF1E1E21.toInt())
+        sup.canvas.drawImageRect(s, Rect.makeWH(s.width.toFloat(), s.height.toFloat()), Rect.makeWH(w.toFloat(), h.toFloat()),
+            org.jetbrains.skia.FilterMipmap(org.jetbrains.skia.FilterMode.LINEAR, org.jetbrains.skia.MipmapMode.LINEAR), null, true)
+        return sup.makeImageSnapshot().encodeToData(org.jetbrains.skia.EncodedImageFormat.JPEG, calidad)!!.bytes
     }
 
     /** La misma imagen reducida a [lado]×[lado] (para sacarle los colores). */
