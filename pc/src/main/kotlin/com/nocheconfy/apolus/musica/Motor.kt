@@ -127,7 +127,11 @@ class Motor {
         val args = buildList {
             add(ff); add("-hide_banner"); add("-loglevel"); add("error"); add("-nostdin")
             if (desdeMs > 0) { add("-ss"); add("%.3f".format(java.util.Locale.ROOT, desdeMs / 1000.0)) }
-            if (fuente.startsWith("http")) { add("-reconnect"); add("1"); add("-reconnect_streamed"); add("1") }
+            // si lo de internet se queda sin llegar 30 s, ffmpeg vuelve a pedirlo desde donde iba (y no espera para siempre)
+            if (fuente.startsWith("http")) {
+                add("-reconnect"); add("1"); add("-reconnect_streamed"); add("1"); add("-reconnect_delay_max"); add("4")
+                add("-rw_timeout"); add("30000000")
+            }
             add("-i"); add(fuente)
             add("-vn"); add("-f"); add("f32le"); add("-acodec"); add("pcm_f32le"); add("-ac"); add("2"); add("-ar"); add("$HZ"); add("pipe:1")
         }

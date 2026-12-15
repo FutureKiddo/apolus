@@ -8,6 +8,7 @@ import com.nocheconfy.apolus.plataforma.pantalla
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -106,8 +107,8 @@ fun BibliotecaPantalla(nav: Navegacion, estado: EstadoMusica) {
             Tipo.Listas -> {
                 item(key = "musas", span = { GridItemSpan(maxLineSpan) }) {
                     FilaGrupo("Musas", "Tus «Me gusta» · ${cuantas(musas.size)}", {
-                        Box(Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(Color(0xFFE5486A)), contentAlignment = Alignment.Center) {
-                            Icon(Ic.Corazon, null, Modifier.size(24.dp), tint = Color.White)
+                        IconoLista("musas", Modifier.size(56.dp), RoundedCornerShape(16.dp)) { m ->
+                            MosaicoLista(Ic.Corazon, Color(0xFFE5486A), m, RoundedCornerShape(16.dp))
                         }
                     }) { nav.abrir(Pagina.Lista("Tus favoritas", "Musas", musas)) }
                 }
@@ -140,7 +141,7 @@ fun BibliotecaPantalla(nav: Navegacion, estado: EstadoMusica) {
             }
             Tipo.Artistas -> items(artistas, key = { it.nombre }, span = { GridItemSpan(maxLineSpan) }) { a ->
                 FilaGrupo(a.nombre, cuantas(a.canciones.size), { Portada(a.canciones.first(), Modifier.size(56.dp), lado = 96, forma = CircleShape) }) {
-                    nav.abrir(Pagina.Lista("Artista", a.nombre, a.canciones, circular = true))
+                    abrirArtista(nav, a.nombre, a.canciones)
                 }
             }
             Tipo.Carpetas -> items(carpetas, key = { it.ruta }, span = { GridItemSpan(maxLineSpan) }) { k ->
@@ -216,6 +217,16 @@ object Busqueda {
     fun olvidar(q: String) {
         com.nocheconfy.apolus.datos.Op.busquedasRecientes.poner(recientes.filter { it != q }.joinToString("\n"))
     }
+
+    /** Buscar [q] en internet (y apuntarlo en las recientes). */
+    fun buscar(q: String) {
+        texto = q
+        buscado = q.trim()
+        if (q.isNotBlank()) apuntar(q.trim())
+    }
+
+    /** En el PC, el buscador va en la barra de arriba (y Buscar no lleva el suyo). */
+    var arriba by mutableStateOf(false)
 }
 
 @Composable
@@ -228,7 +239,15 @@ fun BuscarPantalla(nav: Navegacion, estado: EstadoMusica) {
     var tipo by Busqueda::tipo
     var vuelta by remember { mutableIntStateOf(0) }
     val conInternet = Red.disponible && donde != Donde.Movil
-    val resultados = remember(canciones, texto) { Biblioteca.buscar(canciones, texto) }
+    // Se busca en segundo plano: el texto sale al momento al escribir aunque tengas miles de canciones (antes se
+    // buscaba en el hilo de la pantalla y lo escrito aparecía con retraso). Mientras, se ven los resultados de antes.
+    var resultados by remember { mutableStateOf(Biblioteca.buscar(canciones, texto)) }
+    var resultadosDe by remember { mutableStateOf(texto) }
+    LaunchedEffect(canciones, texto) {
+        val q = texto
+        resultados = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { Biblioteca.buscar(canciones, q) }
+        resultadosDe = q
+    }
     val red = rememberBusquedaRed(if (conInternet) buscado else "", tipo, vuelta)
     val escribiendo = conInternet && texto.isNotBlank() && texto.trim() != buscado.trim()
     val sugerencias by produceState(emptyList<String>(), texto, escribiendo) {
@@ -242,22 +261,43 @@ fun BuscarPantalla(nav: Navegacion, estado: EstadoMusica) {
     val pendientes by com.nocheconfy.apolus.datos.Descubrir.pendientes.collectAsState()
     LaunchedEffect(canciones.isNotEmpty()) { if (canciones.isNotEmpty()) com.nocheconfy.apolus.datos.Descubrir.pedir(ctx) }
     fun buscar(q: String) {
-        texto = q
-        buscado = q.trim()
-        Busqueda.apuntar(q.trim())
+        Busqueda.buscar(q)
         teclado?.hide()
     }
+    // la pastilla elegida sale de dónde y qué se busca
+    val filtro = when {
+        donde == Donde.Movil -> Filtro.Aqui
+        donde == Donde.Todo -> Filtro.Todo
+        else -> when (tipo) {
+            TipoRed.Artistas -> Filtro.Artistas
+            TipoRed.Albumes -> Filtro.Albumes
+            TipoRed.Videos -> Filtro.Videos
+            else -> Filtro.Canciones
+        }
+    }
+    fun elegir(f: Filtro) {
+        when (f) {
+            Filtro.Todo -> { donde = Donde.Todo; tipo = TipoRed.Canciones }
+            Filtro.Aqui -> donde = Donde.Movil
+            Filtro.Canciones -> { donde = Donde.Internet; tipo = TipoRed.Canciones }
+            Filtro.Artistas -> { donde = Donde.Internet; tipo = TipoRed.Artistas }
+            Filtro.Albumes -> { donde = Donde.Internet; tipo = TipoRed.Albumes }
+            Filtro.Videos -> { donde = Donde.Internet; tipo = TipoRed.Videos }
+        }
+    }
+    val enTodo = filtro == Filtro.Todo && conInternet
     LazyColumn(Modifier.fillMaxSize().anchoLectura(1280.dp), Busqueda.lista, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = RellenoAbajo)) {
         item(key = "cabecera") {
-            Column(Modifier.statusBarsPadding().padding(top = 14.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Buscar", style = titulo(32))
-                Buscador(
+            Column(Modifier.statusBarsPadding().padding(top = 14.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("Buscar", style = titulo(34))
+                // en el PC el buscador va en la barra de arriba (Ctrl + L)
+                if (!Busqueda.arriba) Buscador(
                     texto, { texto = it; if (it.isBlank()) buscado = "" },
                     if (Red.disponible) "Canciones, artistas, álbumes…" else "Busca en tu ${Dispositivo.nombre}", enfocar = buscado.isBlank(),
                     alBuscar = if (conInternet) ({ if (texto.isNotBlank()) buscar(texto) }) else null,
                 )
-                if (Red.disponible) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (d in Donde.entries) Pastilla(d.nombre, d == donde) { donde = d }
+                if (Red.disponible) Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (f in Filtro.entries) Pastilla(f.nombre, f == filtro) { elegir(f) }
                 }
             }
         }
@@ -268,24 +308,27 @@ fun BuscarPantalla(nav: Navegacion, estado: EstadoMusica) {
                 FilaSugerencia(q, Ic.Lupa, alRellenar = { texto = q }) { buscar(q) }
             }
         }
+        if (conInternet && buscado.isNotBlank() && !escribiendo) {
+            if (enTodo) resultadosTodo(red, buscado, estado.cancion?.id, nav, alVerTodo = { elegir(it) }, alReintentar = { vuelta++ })
+            else resultadosRed(red, tipo, buscado, estado.cancion?.id, nav, columnasAlbumes, alReintentar = { vuelta++ })
+        }
         if (donde != Donde.Internet && texto.isNotBlank()) {
-            // en «Todo», solo las primeras del móvil (lo demás, en «En tu móvil»)
+            // en «Todo», solo las primeras de aquí (lo demás, en «En tu PC / móvil»)
             val cuantasVer = if (donde == Donde.Todo && Red.disponible) 4 else 100
             item(key = "movil-cabecera") {
-                Row(Modifier.padding(top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(if (Dispositivo.nombre == "PC") Ic.Pc else Ic.Movil, null, Modifier.size(16.dp), tint = A.Tenue)
-                    Text("EN TU ${Dispositivo.nombre.uppercase()}", style = cuerpo(13, A.Tenue, FontWeight.Bold), modifier = Modifier.padding(start = 8.dp).weight(1f))
+                Row(Modifier.padding(top = 22.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Lo tuyo", style = cuerpo(13, A.Rotulo, FontWeight.Medium))
+                        Text("En tu ${Dispositivo.nombre}", style = titulo(22))
+                    }
                     if (resultados.size > cuantasVer) Text("Ver las ${resultados.size}", style = cuerpo(13, A.Texto, FontWeight.SemiBold),
-                        modifier = Modifier.clip(CircleShape).clickable { donde = Donde.Movil }.padding(horizontal = 8.dp, vertical = 4.dp))
+                        modifier = Modifier.clip(CircleShape).clickable { elegir(Filtro.Aqui) }.padding(horizontal = 8.dp, vertical = 4.dp))
                 }
             }
-            if (resultados.isEmpty()) item(key = "movil-vacio") { Vacio("Nada en tu ${Dispositivo.nombre} con «$texto»") }
+            if (resultados.isEmpty() && resultadosDe == texto) item(key = "movil-vacio") { Vacio("Nada en tu ${Dispositivo.nombre} con «$texto»") }
             itemsIndexed(resultados.take(cuantasVer), key = { _, c -> "m-${c.id}" }) { i, c ->
                 FilaCancion(c, estado.cancion?.id == c.id) { Mando.tocar(resultados, i, nombre = "Búsqueda") }
             }
-        }
-        if (conInternet && buscado.isNotBlank() && !escribiendo) {
-            resultadosRed(red, tipo, buscado, estado.cancion?.id, nav, columnasAlbumes, alTipo = { tipo = it }, alReintentar = { vuelta++ })
         }
         // antes de escribir: las filas para descubrir (las que aún se hacen, con su sitio guardado)
         if (texto.isBlank()) {
@@ -310,7 +353,7 @@ fun BuscarPantalla(nav: Navegacion, estado: EstadoMusica) {
         val recientes = if (Red.disponible) Busqueda.recientes else emptyList()
         if (texto.isBlank() && recientes.isNotEmpty()) {
             item(key = "recientes") {
-                Text("BÚSQUEDAS RECIENTES", style = cuerpo(13, A.Tenue, FontWeight.Bold), modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+                Text("Búsquedas recientes", style = titulo(22), modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
             }
             items(recientes, key = { "r-$it" }) { q ->
                 Row(
@@ -327,6 +370,11 @@ fun BuscarPantalla(nav: Navegacion, estado: EstadoMusica) {
             Vacio(if (Red.disponible) "Busca en tu ${Dispositivo.nombre} y en YouTube Music" else "Escribe una canción, un artista o un álbum")
         }
     }
+}
+
+/** Las pastillas de Buscar: todo junto, una cosa de internet o solo lo de este aparato. */
+enum class Filtro(val nombre: String) {
+    Todo("Todo"), Canciones("Canciones"), Artistas("Artistas"), Albumes("Álbumes"), Videos("Vídeos"), Aqui("En tu ${Dispositivo.nombre}")
 }
 
 /** Una sugerencia: tocarla busca; la flecha la copia al buscador para seguir escribiendo. */
@@ -347,57 +395,82 @@ private fun FilaSugerencia(q: String, icono: androidx.compose.ui.graphics.vector
     }
 }
 
+/**
+ * La página de unas canciones. Una lista (tuya o de Apolus) lleva su banner con el icono y el nombre encima (los dos se
+ * pueden cambiar); un álbum o un artista se tiñen del color de su carátula, y sus botones también.
+ */
 @Composable
 fun ListaPantalla(p: Pagina.Lista, nav: Navegacion, estado: EstadoMusica) {
     val minutos = p.canciones.sumOf { it.duracion } / 60000
     val escritorio = LocalEscritorio.current
     val tabla = LocalFilaAncha.current
-    val lado = if (escritorio) 0.dp else 10.dp
+    val lado = if (escritorio) 18.dp else 10.dp
     val unAlbum = remember(p.canciones) { p.canciones.map { it.albumId }.distinct().size == 1 }
-    androidx.compose.runtime.CompositionLocalProvider(LocalSinAlbum provides unAlbum) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = lado, end = lado, bottom = RellenoAbajo)) {
-        if (escritorio) {
-            item {
-                val mezcla = p.mezcla?.let { com.nocheconfy.apolus.datos.Mezclas.mezcla(it) }
-                CabeceraLista(p.kicker, p.titulo, "${cuantas(p.canciones.size)} · $minutos min", p.canciones.firstOrNull(), nav,
-                    imagen = { m ->
-                        if (mezcla != null) PortadaMezcla(mezcla, m, conNombre = false, forma = esquinas(10))
-                        else Portada(p.canciones.firstOrNull(), m, lado = 640, forma = if (p.circular) CircleShape else esquinas(10))
-                    },
-                    alReproducir = { Mando.tocar(p.canciones, 0, nombre = p.titulo) },
-                    alMezclar = { Mando.tocar(p.canciones, aleatorio = true, nombre = p.titulo) },
-                    extra = { if (p.mezcla != null) { BotonGuardarMezcla(p.mezcla, 44.dp) { cerrarPagina(nav, p) }; AvisoMezcla(p.mezcla) } })
-            }
-            if (tabla) item { EncabezadoTabla(Modifier.padding(horizontal = 18.dp)) }
-        } else item {
-            Column(Modifier.statusBarsPadding().padding(horizontal = 10.dp, vertical = 14.dp)) {
-                BotonIcono(Ic.Atras, "Volver") { nav.pila.removeAt(nav.pila.lastIndex) }
-                Spacer(Modifier.height(22.dp))
-                val mezcla = p.mezcla?.let { com.nocheconfy.apolus.datos.Mezclas.mezcla(it) }
-                if (mezcla != null) {
-                    PortadaMezcla(mezcla, Modifier.size(150.dp), conNombre = false)
-                    Spacer(Modifier.height(16.dp))
-                } else if (p.circular && p.canciones.isNotEmpty()) {
-                    Portada(p.canciones.first(), Modifier.size(120.dp), lado = 256, forma = CircleShape)
-                    Spacer(Modifier.height(16.dp))
+    val clase = remember(p) { claseDe(p) }
+    val clave = remember(p) { claveDe(p) }
+    // «Fecha añadida», si se sabe de la mayoría
+    val conFecha = remember(p.canciones, clase) {
+        clase == ClaseLista.Lista && p.canciones.isNotEmpty() && p.canciones.count { it.anadida > 0 } * 2 >= p.canciones.size
+    }
+    val mezcla = p.mezcla?.let { com.nocheconfy.apolus.datos.Mezclas.mezcla(it) }
+    val muestra = p.canciones.firstOrNull()
+    val tinte by rememberTinte(muestra, Color(0xFF4A4A52))
+    var editando by remember { mutableStateOf(false) }
+    val alReproducir = { Mando.tocar(p.canciones, 0, nombre = p.titulo) }
+    val alMezclar = { Mando.tocar(p.canciones, aleatorio = true, nombre = p.titulo) }
+    // el icono de siempre (si no le has puesto otro)
+    val porDefecto: @Composable (Modifier) -> Unit = { m ->
+        val dibujo = dibujoApolus(clave)
+        when {
+            mezcla != null -> PortadaMezcla(mezcla, m, conNombre = false, forma = esquinas(12))
+            dibujo != null -> MosaicoLista(dibujo.first, dibujo.second, m, esquinas(12))
+            else -> Portada(muestra, m, lado = 640, forma = if (p.circular) CircleShape else esquinas(12))
+        }
+    }
+    val acento = if (clase != ClaseLista.Lista) luzDe(tinte) else LocalAcento.current
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalSinAlbum provides unAlbum, LocalConFecha provides conFecha, LocalAcento provides acento,
+    ) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = RellenoAbajo)) {
+        item(key = "cabecera") {
+            if (clase == ClaseLista.Lista) Column {
+                CabeceraSobre(
+                    clave, p.kicker, p.titulo, "${cuantas(p.canciones.size)} · $minutos min", muestra, nav, ancha = escritorio,
+                    icono = { m -> IconoLista(clave, m, esquinas(12), porDefecto) },
+                    alEditar = if (clave != null) ({ editando = true }) else null,
+                )
+                AccionesPagina(alReproducir, alMezclar, Modifier.padding(horizontal = lado + 4.dp, vertical = 12.dp)) {
+                    if (p.mezcla != null) BotonGuardarMezcla(p.mezcla, 44.dp) { cerrarPagina(nav, p) }
+                    if (clave != null) BotonIcono(Ic.Pincel, "Cambiar el banner y el icono", tam = 44.dp, fondo = Color.Transparent, color = A.Suave) { editando = true }
                 }
-                Text(p.titulo, style = titulo(if (p.titulo.length <= 10) 54 else 36), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text("${p.kicker} · ${cuantas(p.canciones.size)} · $minutos min", style = cuerpo(14, A.Suave), modifier = Modifier.padding(top = 8.dp))
-                if (p.mezcla != null) AvisoMezcla(p.mezcla, Modifier.padding(top = 4.dp))
-                Row(Modifier.padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BotonPastilla("Reproducir", Ic.Play) { Mando.tocar(p.canciones, 0, nombre = p.titulo) }
-                    BotonIcono(Ic.Aleatorio, "Aleatorio", tam = 48.dp) { Mando.tocar(p.canciones, aleatorio = true, nombre = p.titulo) }
-                    if (p.mezcla != null) BotonGuardarMezcla(p.mezcla) { cerrarPagina(nav, p) }
+                if (p.mezcla != null) AvisoMezcla(p.mezcla, Modifier.padding(horizontal = lado + 10.dp).padding(bottom = 6.dp))
+            } else {
+                val artista = clase == ClaseLista.Artista
+                val imagen: @Composable (Modifier) -> Unit = { m -> Portada(muestra, m, lado = 640, forma = if (artista) CircleShape else esquinas(if (escritorio) 10 else 20)) }
+                // el artista de un álbum se puede tocar
+                val alArtista: (() -> Unit)? = if (artista || muestra == null) null else ({
+                    val nombre = muestra.artistaPrincipal
+                    abrirArtista(nav, nombre, Biblioteca.canciones.value.filter { it.artistaPrincipal == nombre })
+                })
+                val cuenta = "${cuantas(p.canciones.size)} · $minutos min"
+                if (escritorio) CabeceraLista(
+                    if (artista) "Artista" else p.kicker, p.titulo, (if (artista) "Artista" else "Álbum") + " · $cuenta", muestra, nav, imagen,
+                    alReproducir, alMezclar, tinte = tinte, alKicker = alArtista,
+                ) else Column {
+                    CabeceraTenida(tinte, if (artista) "Artista" else "Álbum", p.titulo, cuenta, nav, redonda = artista, imagen = imagen,
+                        artista = if (artista) null else p.kicker, alArtista = alArtista)
+                    AccionesPagina(alReproducir, alMezclar, Modifier.padding(horizontal = lado + 4.dp, vertical = 12.dp))
                 }
             }
         }
+        if (escritorio && tabla) item(key = "columnas") { EncabezadoTabla(Modifier.padding(horizontal = lado)) }
         itemsIndexed(p.canciones, key = { _, c -> c.id }) { i, c ->
-            FilaCancion(c, estado.cancion?.id == c.id, Modifier.padding(horizontal = if (escritorio) 18.dp else 0.dp),
-                numero = if (escritorio) i + 1 else null) { Mando.tocar(p.canciones, i, nombre = p.titulo) }
+            FilaCancion(c, estado.cancion?.id == c.id, Modifier.padding(horizontal = lado),
+                numero = if (escritorio || clase == ClaseLista.Album) i + 1 else null) { Mando.tocar(p.canciones, i, nombre = p.titulo) }
         }
-        item {
+        item(key = "coda") {
             Row(
-                Modifier.padding(horizontal = 10.dp, vertical = 24.dp).fillMaxWidth().height(44.dp),
+                Modifier.padding(horizontal = lado + 10.dp, vertical = 24.dp).fillMaxWidth().height(44.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(cuantas(p.canciones.size).uppercase(), style = cuerpo(12, A.Tenue))
@@ -407,6 +480,7 @@ fun ListaPantalla(p: Pagina.Lista, nav: Navegacion, estado: EstadoMusica) {
         }
     }
     }
+    if (editando && clave != null) EditorLista(clave, p.titulo, porDefecto) { editando = false }
 }
 
 fun cuantas(n: Int) = if (n == 1) "1 canción" else "$n canciones"

@@ -6,6 +6,7 @@ package com.nocheconfy.apolus.red
 import com.nocheconfy.apolus.datos.Cancion
 import com.nocheconfy.apolus.datos.EnRed
 import com.nocheconfy.apolus.datos.Biblioteca
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -13,6 +14,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.NewPipe
@@ -29,6 +31,7 @@ import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException
 import org.schabi.newpipe.extractor.exceptions.YoutubeMusicPremiumContentException
 import org.schabi.newpipe.extractor.channel.ChannelInfo
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.channel.tabs.ChannelTabInfo
 import org.schabi.newpipe.extractor.localization.ContentCountry
 import org.schabi.newpipe.extractor.localization.Localization
@@ -56,6 +59,7 @@ object Red {
     @Volatile
     private var listo = false
     private val audios = ConcurrentHashMap<String, AudioRed>()
+    private val perfiles = ConcurrentHashMap<String, PerfilArtista>()
 
     private fun iniciar() {
         if (listo) return
@@ -74,24 +78,102 @@ object Red {
         runCatching { ServiceList.YouTube.suggestionExtractor.suggestionList(texto) }.getOrDefault(emptyList()).take(6)
     }
 
+    /** Busca en YouTube Music. Al buscar canciones, también quién es (para la tarjeta del artista arriba). */
     suspend fun buscar(texto: String, tipo: TipoRed): ResultadosRed = withContext(Dispatchers.IO) {
+        iniciar()
+        if (tipo != TipoRed.Canciones) return@withContext buscarSolo(texto, tipo)
+        coroutineScope {
+            // «Todo» en Buscar: el mejor resultado (el artista), sus álbumes y las canciones, a la vez
+            val artistas = async { runCatching { artistas(texto) }.getOrDefault(emptyList()) }
+            val albumes = async { runCatching { buscarSolo(texto, TipoRed.Albumes).albumes }.getOrDefault(emptyList()) }
+            buscarSolo(texto, tipo).copy(artistas = artistas.await(), albumes = albumes.await())
+        }
+    }
+
+    private fun buscarSolo(texto: String, tipo: TipoRed): ResultadosRed {
         iniciar()
         val yt = ServiceList.YouTube
         val filtro = when (tipo) {
             TipoRed.Canciones -> YoutubeSearchQueryHandlerFactory.MUSIC_SONGS
             TipoRed.Videos -> YoutubeSearchQueryHandlerFactory.MUSIC_VIDEOS
             TipoRed.Albumes -> YoutubeSearchQueryHandlerFactory.MUSIC_ALBUMS
+            TipoRed.Artistas -> YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS
         }
         val info = try {
             SearchInfo.getInfo(yt, yt.searchQHFactory.fromQuery(texto, listOf(filtro), ""))
         } catch (e: Exception) {
             throw FalloRed(mensaje(e), e)
         }
-        when (tipo) {
+        return when (tipo) {
             TipoRed.Albumes -> ResultadosRed(albumes = info.relatedItems.filterIsInstance<PlaylistInfoItem>().map { albumDe(it) })
+            TipoRed.Artistas -> ResultadosRed(artistas = info.relatedItems.filterIsInstance<ChannelInfoItem>().map { artistaRedDe(it) })
             else -> ResultadosRed(canciones = info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull { cancionDe(it, tipo == TipoRed.Videos) })
         }
     }
+
+    private fun artistas(texto: String): List<ArtistaRed> {
+        val yt = ServiceList.YouTube
+        val info = SearchInfo.getInfo(yt, yt.searchQHFactory.fromQuery(texto, listOf(YoutubeSearchQueryHandlerFactory.MUSIC_ARTISTS), ""))
+        return info.relatedItems.filterIsInstance<ChannelInfoItem>().map { artistaRedDe(it) }
+    }
+
+    /**
+     * La página de un artista: sus canciones más escuchadas (lo primero que da YouTube Music al buscarlo, solo las
+     * suyas), sus álbumes y sencillos, sus vídeos y su foto en grande. Si [a] no trae dirección (uno de tu
+     * Biblioteca), se busca por el nombre. Se recuerda mientras la app está abierta.
+     */
+    suspend fun artista(a: ArtistaRed): PerfilArtista = withContext(Dispatchers.IO) {
+        iniciar()
+        val clave = a.url.ifBlank { "n|" + Biblioteca.normal(a.nombre) }
+        perfiles[clave]?.let { return@withContext it }
+        val quien = if (a.url.isNotBlank()) a else {
+            val l = try { artistas(a.nombre) } catch (e: Exception) { throw FalloRed(mensaje(e), e) }
+            l.firstOrNull { Biblioteca.normal(it.nombre) == Biblioteca.normal(a.nombre) }
+                ?: l.firstOrNull()?.takeIf { esDe(it.nombre, a.nombre) || esDe(a.nombre, it.nombre) }
+                ?: a
+        }
+        val nombre = quien.nombre
+        coroutineScope {
+            val canciones = async { runCatching { buscarSolo(nombre, TipoRed.Canciones).canciones }.getOrNull() }
+            val albumes = async { runCatching { buscarSolo(nombre, TipoRed.Albumes).albumes }.getOrNull() }
+            val videos = async { runCatching { buscarSolo(nombre, TipoRed.Videos).canciones }.getOrNull() }
+            // la foto del canal (más grande y nítida que la de la búsqueda); si tarda, la de la búsqueda.
+            // Va fuera de este coroutineScope: lo de NewPipe no se puede cortar a medias y no hay que esperarlo.
+            val id = Regex("""/channel/(UC[A-Za-z0-9_-]{22})""").find(quien.url)?.groupValues?.get(1)
+            val canal = id?.let {
+                CoroutineScope(Dispatchers.IO).async {
+                    runCatching { ChannelInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/channel/$it") }.getOrNull()
+                }
+            }
+            val cs = canciones.await()
+            val al = albumes.await()
+            val vs = videos.await()
+            if (cs == null && al == null && vs == null) throw FalloRed("YouTube no responde")
+            val suyas = cs.orEmpty().filter { esDe(it.artista, nombre) }.ifEmpty { cs.orEmpty() }
+            val info = canal?.let { withTimeoutOrNull(4_000) { it.await() } }
+            PerfilArtista(
+                artista = quien,
+                foto = info?.avatars?.maxByOrNull { it.height }?.url ?: quien.foto,
+                populares = suyas.take(10),
+                albumes = al.orEmpty().filter { esDe(it.artista, nombre) }.distinctBy { it.url },
+                videos = vs.orEmpty().filter { esDe(it.artista, nombre) }.take(12),
+            ).also { perfiles[clave] = it }
+        }
+    }
+
+    /** Si [artistas] («Milo J, Nicki Nicole») lleva a [nombre] («Milo J») entero, no un trozo («Milo»). */
+    private fun esDe(artistas: String, nombre: String): Boolean {
+        val n = Biblioteca.normal(nombre)
+        return n.isNotEmpty() && " ${Biblioteca.normal(artistas)} ".contains(" $n ")
+    }
+
+    private fun artistaRedDe(c: ChannelInfoItem) = ArtistaRed(
+        url = c.url, nombre = artistaDe(c.name.orEmpty()), foto = c.thumbnails.maxByOrNull { it.height }?.url?.let { fotoGrande(it) },
+        seguidores = c.subscriberCount,
+    )
+
+    /** Las fotos de Google se piden del tamaño que se quiera: «…=w120-h120-l90-rj» → «…=w720-h720-l90-rj». */
+    private fun fotoGrande(url: String) = url.replace(Regex("""=w\d+-h\d+"""), "=w720-h720").replace(Regex("""=s\d+(?=-|$)"""), "=s720")
 
     /** Las canciones de un álbum, en orden, todas con su portada y su nombre. */
     suspend fun album(a: AlbumRed): List<Cancion> = withContext(Dispatchers.IO) {
@@ -178,6 +260,54 @@ object Red {
             // un enlace corto (spotify.link…): se sigue hasta el de verdad
             ?: enlace.trim().takeIf { it.startsWith("http") && it.contains("spoti", ignoreCase = true) }?.let { idSpotify(seguir(it)) }
             ?: throw FalloRed("Ese enlace no es de una lista ni de un álbum de Spotify")
+        val e = entidadSpotify(tipo, id)
+        val nombre = e.optString("name").ifBlank { e.optString("title") }.ifBlank { "Lista de Spotify" }
+        val pistas = e.optJSONArray("trackList") ?: throw FalloRed("Esa lista no existe o es privada")
+        val lista = (0 until pistas.length()).mapNotNull { i ->
+            val t = pistas.optJSONObject(i) ?: return@mapNotNull null
+            if (t.optString("entityType", "track") != "track") return@mapNotNull null
+            com.nocheconfy.apolus.datos.Spotify.Pista(
+                titulo = t.optString("title").ifBlank { return@mapNotNull null },
+                // «Bad Bunny, Chencho Corleone» (con espacios duros)
+                artista = t.optString("subtitle").replace('\u00A0', ' ').replace(Regex("""\s*,\s*"""), ", ").trim(),
+                album = if (tipo == "album") nombre else "",
+                ms = t.optLong("duration"),
+                uri = t.optString("uri").ifBlank { null },
+            )
+        }
+        if (lista.isEmpty()) throw FalloRed("Esa lista está vacía o es privada")
+        com.nocheconfy.apolus.datos.Spotify.Lista(nombre, e.optString("subtitle").replace('\u00A0', ' '), lista, "spotify:$tipo:$id",
+            cortada = lista.size >= 100, portada = portadaDe(e))
+    }
+
+    /** La carátula de una lista de Spotify ya traída («spotify:playlist:<id>»), para las que se trajeron sin ella. */
+    suspend fun portadaSpotify(uri: String): String? = withContext(Dispatchers.IO) {
+        val partes = uri.split(':')
+        if (partes.size != 3) return@withContext null
+        runCatching { portadaDe(entidadSpotify(partes[1], partes[2])) }.getOrNull()
+    }
+
+    /** La imagen más grande de las que da Spotify para la lista (su carátula propia, o el mosaico que hace él). */
+    private fun portadaDe(e: JSONObject): String? {
+        fun mayor(a: org.json.JSONArray?, ancho: String): String? {
+            a ?: return null
+            var mejor: String? = null
+            var w = -1
+            for (i in 0 until a.length()) {
+                val o = a.optJSONObject(i) ?: continue
+                val u = o.optString("url").ifBlank { null } ?: continue
+                val x = o.optInt(ancho, 0)
+                if (x > w) { w = x; mejor = u }
+            }
+            return mejor
+        }
+        return mayor(e.optJSONObject("coverArt")?.optJSONArray("sources"), "width")
+            ?: mayor(e.optJSONObject("visualIdentity")?.optJSONArray("image"), "maxWidth")
+            ?: mayor(e.optJSONArray("images"), "width")
+    }
+
+    /** Los datos de una lista o un álbum de Spotify, de su página para insertar (la pública, sin cuenta). */
+    private fun entidadSpotify(tipo: String, id: String): JSONObject {
         val html = try {
             val c = (URL("https://open.spotify.com/embed/$tipo/$id").openConnection() as HttpURLConnection)
             c.connectTimeout = 10_000; c.readTimeout = 15_000
@@ -193,22 +323,7 @@ object Red {
         val e = runCatching {
             JSONObject(datos).getJSONObject("props").getJSONObject("pageProps").getJSONObject("state").getJSONObject("data").getJSONObject("entity")
         }.getOrNull() ?: throw FalloRed("Esa lista no existe o es privada")
-        val nombre = e.optString("name").ifBlank { e.optString("title") }.ifBlank { "Lista de Spotify" }
-        val pistas = e.optJSONArray("trackList") ?: throw FalloRed("Esa lista no existe o es privada")
-        val lista = (0 until pistas.length()).mapNotNull { i ->
-            val t = pistas.optJSONObject(i) ?: return@mapNotNull null
-            if (t.optString("entityType", "track") != "track") return@mapNotNull null
-            com.nocheconfy.apolus.datos.Spotify.Pista(
-                titulo = t.optString("title").ifBlank { return@mapNotNull null },
-                // «Bad Bunny, Chencho Corleone» (con espacios duros)
-                artista = t.optString("subtitle").replace(' ', ' ').replace(Regex("""\s*,\s*"""), ", ").trim(),
-                album = if (tipo == "album") nombre else "",
-                ms = t.optLong("duration"),
-                uri = t.optString("uri").ifBlank { null },
-            )
-        }
-        if (lista.isEmpty()) throw FalloRed("Esa lista está vacía o es privada")
-        com.nocheconfy.apolus.datos.Spotify.Lista(nombre, e.optString("subtitle").replace(' ', ' '), lista, "spotify:$tipo:$id", cortada = lista.size >= 100)
+        return e
     }
 
     /** «https://open.spotify.com/intl-es/playlist/<id>?si=…» o «spotify:album:<id>» → («playlist», id). */

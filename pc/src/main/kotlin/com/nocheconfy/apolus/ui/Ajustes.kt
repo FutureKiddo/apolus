@@ -117,7 +117,7 @@ private val INDICE = listOf(
     Entrada("Letras tintadas", SubAjuste.EnReproduccion), Entrada("Profundidad", SubAjuste.EnReproduccion),
     Entrada("Carpeta de música", SubAjuste.Comportamiento), Entrada("Duración mínima de una canción", SubAjuste.Comportamiento),
     Entrada("Calidad del audio de internet", SubAjuste.Comportamiento), Entrada("Buscar letras por internet", SubAjuste.Comportamiento),
-    Entrada("Registrar lo que escuchas", SubAjuste.Comportamiento), Entrada("Icono", SubAjuste.Personalizacion),
+    Entrada("Registrar lo que escuchas", SubAjuste.Comportamiento), Entrada("Icono", SubAjuste.Personalizacion), Entrada("Acento", SubAjuste.Personalizacion),
     Entrada("Bordes de portada", SubAjuste.Personalizacion), Entrada("Estilos del reproductor", SubAjuste.Personalizacion),
     Entrada("Etiqueta del disco", SubAjuste.Personalizacion), Entrada("Cristal esmerilado", SubAjuste.Personalizacion),
     Entrada("Gestos", SubAjuste.Personalizacion), Entrada("Canciones guardadas", SubAjuste.Almacenamiento),
@@ -442,7 +442,7 @@ private fun ComportamientoPantalla(nav: Navegacion) {
     }
 }
 
-val ICONOS_APP = listOf("Laurel" to "Laurel", "SolPlay" to "Sol y play", "Lira" to "Lira", "Sol" to "Sol", "Sonora" to "A sonora")
+val ICONOS_APP = listOf("Cromo" to "Cromo", "Laurel" to "Laurel", "SolPlay" to "Sol y play", "Lira" to "Lira", "Sol" to "Sol", "Sonora" to "A sonora")
 
 @Composable
 private fun PersonalizacionPantalla(nav: Navegacion) {
@@ -478,6 +478,9 @@ private fun PersonalizacionPantalla(nav: Navegacion) {
                 }
             }
         }
+        item { Separador() }
+        // el acento (oro, plata, blanco…)
+        item { BloqueAcento(Bloque) }
         item { Separador() }
         // bordes de portada
         item {

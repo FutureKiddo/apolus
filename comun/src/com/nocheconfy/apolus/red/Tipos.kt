@@ -4,7 +4,7 @@ package com.nocheconfy.apolus.red
 
 import com.nocheconfy.apolus.datos.Cancion
 
-enum class TipoRed(val nombre: String) { Canciones("Canciones"), Videos("Vídeos"), Albumes("Álbumes") }
+enum class TipoRed(val nombre: String) { Canciones("Canciones"), Artistas("Artistas"), Videos("Vídeos"), Albumes("Álbumes") }
 
 /** Un álbum de YouTube Music (es una lista suya: OLAK5uy_…). */
 data class AlbumRed(val url: String, val titulo: String, val artista: String, val portada: String?)
@@ -12,7 +12,27 @@ data class AlbumRed(val url: String, val titulo: String, val artista: String, va
 /** Un canal de YouTube con sus vídeos disponibles para escuchar en Apolus. */
 data class CanalRed(val url: String, val nombre: String, val portada: String?, val canciones: List<Cancion>)
 
-data class ResultadosRed(val canciones: List<Cancion> = emptyList(), val albumes: List<AlbumRed> = emptyList())
+data class ResultadosRed(
+    val canciones: List<Cancion> = emptyList(),
+    val albumes: List<AlbumRed> = emptyList(),
+    val artistas: List<ArtistaRed> = emptyList(),
+)
+
+/**
+ * Un artista de YouTube Music. [url] vacía: solo se sabe el nombre (p. ej. uno de tu Biblioteca) y la página lo busca.
+ * [seguidores]: su audiencia mensual en YouTube Music (lo que da la búsqueda), -1 si no se sabe.
+ */
+data class ArtistaRed(val url: String, val nombre: String, val foto: String?, val seguidores: Long = -1)
+
+/** La página de un artista: su foto, sus canciones más escuchadas, sus álbumes y sus vídeos. */
+data class PerfilArtista(
+    val artista: ArtistaRed,
+    /** la foto en grande (la del canal), si la hay */
+    val foto: String?,
+    val populares: List<Cancion>,
+    val albumes: List<AlbumRed>,
+    val videos: List<Cancion>,
+)
 
 /** El audio de una canción, listo para sonar o bajarse (la dirección caduca a las pocas horas). */
 data class AudioRed(

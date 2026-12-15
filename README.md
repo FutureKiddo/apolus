@@ -12,13 +12,16 @@
 - **Letras palabra a palabra.** De LyricsPlus y LRCLIB, ajustadas solas a tu versión de cada canción, con duetos a cada lado.
 - **Enlace.** El móvil, la tablet y el PC se ven en la misma Wi-Fi: pasa lo que suena de uno a otro o usa uno como mando del otro. Cifrado de punta a punta y con un código de 6 cifras para enlazar.
 - **Laboratorio de sonido.** Ecualizador de 10 bandas, «Escenario» (coloca la voz, los graves y el ambiente por una sala), espacial, 8D, reverb y sonoridad. Todo el procesado es propio.
+- **Listas a tu gusto.** Cada lista lleva su banner y su icono: una foto tuya o un dibujo con su color. Las listas que traes de Spotify llegan con su carátula.
+- **Amigos.** Añade a tus amigos con un código y mira lo que escuchan en ese momento, con su foto de perfil.
+- **Álbumes y artistas.** Cada página se tiñe del color de su carátula. Los nombres de los artistas llevan a su página, con sus canciones más escuchadas, sus álbumes y sus vídeos.
 - **Lo que escuchas.** Eco (lo último), Olimpo (lo que más), mezclas automáticas y tu tiempo de escucha. Puedes traer tus listas y tu historial de Spotify («Descargar tus datos»).
-- **Estilos del reproductor.** Portada, tocadiscos con el título escrito en el disco y más; con el color de lo que suena.
+- **Estilos del reproductor.** Portada, tocadiscos con el título escrito en el disco y más, con el color de lo que suena. En el PC y la tablet, reproductor a pantalla completa con la letra en grande. El color de los botones se elige: dorado de serie.
 - **Widgets** en Android y sesión multimedia de Windows (teclas multimedia, panel de volumen).
 
 ## Descargar
 
-En [Releases](../../releases): `Apolus-x.y.z.apk` para Android (10 o más nuevo) e `Instalar Apolus x.y.z.exe` para Windows 10/11.
+En [Releases](../../releases): `Apolus-x.y.z.apk` para Android (10 o más nuevo) e `Instalar.Apolus.x.y.z.exe` para Windows 10/11.
 También está en la tienda de Elysium.
 
 ## Compilar
@@ -50,6 +53,7 @@ dotnet publish pc/sesion -c Release -r win-x64 --self-contained true -p:PublishS
 | `comun/red-personal` | Lo de internet: búsqueda y audio de YouTube Music (NewPipe Extractor). |
 | `app` | Android: reproductor (Media3), widgets, iconos y lo propio del móvil. |
 | `pc` | Windows: Compose Desktop, motor de audio, bandeja y el ayudante de la sesión multimedia. |
+| `servidor` | El servidor de Amigos (tablas y funciones SQL para Supabase) y sus pruebas en local. |
 
 ## Licencia
 

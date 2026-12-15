@@ -153,7 +153,8 @@ fun ReproductorPantalla(nav: Navegacion, estado: EstadoMusica) {
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
         Fondo(c, tinte)
-        AnimatedContent(
+        // PC y tablet en horizontal: el escenario (pestañas, X, pantalla completa); el móvil, lo de siempre
+        if (reproductorAncho()) Escenario(s) else AnimatedContent(
             // la letra y la cola son la misma pantalla (cambia solo el centro)
             targetState = if (nav.vista == Vista.Cola) Vista.Letra else nav.vista,
             transitionSpec = { (fadeIn(tween(260)) + slideInVertically(tween(320)) { it / 14 }) togetherWith fadeOut(tween(160)) },
@@ -165,7 +166,7 @@ fun ReproductorPantalla(nav: Navegacion, estado: EstadoMusica) {
                 Vista.Estilos -> EstilosPantalla(s)
             }
         }
-        if (nav.vista != Vista.Estilos) Asa(arrastre, Modifier.align(Alignment.TopCenter))
+        if (nav.vista != Vista.Estilos && !reproductorAncho()) Asa(arrastre, Modifier.align(Alignment.TopCenter))
     }
 }
 
@@ -355,7 +356,9 @@ fun TituloYArtista(c: Cancion, modifier: Modifier = Modifier, tam: Int = 26) {
             Spacer(Modifier.width(8.dp))
             ChipFormato(c)
         }
-        Text(c.artista, style = cuerpo(tam - 9, A.Suave), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // cada artista lleva a su página (cerrando el reproductor)
+        val nav = LocalNav.current
+        TextoArtistas(c.artista, cuerpo(tam - 9, A.Suave), antes = { nav?.reproductor = false; PantallaCompleta.si = false })
     }
 }
 
@@ -485,7 +488,7 @@ fun Modifier.bordesSuaves(arriba: Float = 0.06f, abajo: Float = 0.86f) = this
  * haya más botones que al otro. Si un texto largo no cabe centrado, se corre lo justo hacia el lado libre en vez de cortarse.
  */
 @Composable
-private fun FilaCentrada(
+internal fun FilaCentrada(
     modifier: Modifier = Modifier,
     hueco: Dp = 10.dp,
     izquierda: @Composable RowScope.() -> Unit,
