@@ -78,6 +78,13 @@ fun Portada(c: Cancion?, modifier: Modifier = Modifier, lado: Int = 256, forma: 
     val ctx = LocalContexto.current
     val imagen by produceState<ImageBitmap?>(c?.let { Portadas.enMemoria(it, lado) }, c?.id, lado) {
         value = c?.let { Portadas.cargar(ctx, it, lado) }
+        // de internet y sin red justo en ese momento: se vuelve a probar al rato (no se queda en el degradado)
+        var espera = 5_000L
+        while (value == null && c != null && c.portadaUrl != null && espera <= 40_000L) {
+            delay(espera)
+            espera *= 2
+            value = Portadas.cargar(ctx, c, lado)
+        }
     }
     Box(modifier.clip(forma).background(degradado(c?.albumId ?: 0))) {
         imagen?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
