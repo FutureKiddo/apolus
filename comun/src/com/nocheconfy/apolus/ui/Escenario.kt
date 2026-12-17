@@ -229,12 +229,7 @@ private fun BarraArriba(s: Sonando, vista: Vista, completa: Boolean, menuAbierto
     FilaCentrada(
         Modifier.fillMaxWidth().then(s.arrastre).padding(horizontal = 28.dp, vertical = 8.dp),
         izquierda = {
-            Column(Modifier.widthIn(max = 300.dp)) {
-                val en = sonandoEn()
-                Text(en ?: "Sonando desde", style = cuerpo(12, if (en != null) A.Verde else A.Suave, if (en != null) FontWeight.SemiBold else FontWeight.Normal),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(s.estado.desde.ifBlank { "Tu música" }, style = cuerpo(15, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            SonandoDesde(s.estado.desde, Modifier.widthIn(max = 300.dp), tam = 15, centrado = false)
         },
         derecha = {
             BotonArriba(Ic.Mas, "Más opciones", activo = menuAbierto, alTocar = alMenu)
@@ -411,7 +406,7 @@ private fun BarraAbajo(s: Sonando, pos: State<Long>, enLetra: Boolean, l: Letra?
                 Modifier.fillMaxWidth().padding(top = 4.dp),
                 izquierda = {
                     BotonCorazon(c, alto = 44.dp, fondo = FondoBoton)
-                    BotonGuardar(c, Modifier.padding(start = 8.dp), tam = 44.dp, fondo = FondoBoton)
+                    BotonGuardar(c, Modifier.padding(start = 8.dp), tam = 44.dp, fondo = FondoBoton, sinMarca = true)
                     if (enLetra && l?.sincronizada == true) {
                         Spacer(Modifier.width(8.dp))
                         BotonIcono(
@@ -489,7 +484,7 @@ private fun MenuEscenario(s: Sonando, l: Letra?, alCerrar: () -> Unit, alSincron
             nav.reproductor = false
             nav.abrir(Pagina.Lista(album.artista, album.titulo, album.canciones))
         }
-        Separador()
+        SeparadorMenu()
         FilaMenu(
             if (PantallaCompleta.si) Ic.Reducir else Ic.Ampliar, "Pantalla completa", if (Tactil.si) null else "F11 · Esc para salir",
             derecha = { Interruptor(PantallaCompleta.si) { PantallaCompleta.si = it } },
@@ -515,7 +510,7 @@ private fun MenuEscenario(s: Sonando, l: Letra?, alCerrar: () -> Unit, alSincron
                 alCerrar(); nav.vista = Vista.Letra; alSincronizar()
             }
         }
-        Separador()
+        SeparadorMenu()
         // el temporizador
         var abierto by remember { mutableStateOf(EscenarioAlAbrir.temporizador) }
         val hasta = Temporizador.hasta
@@ -547,7 +542,7 @@ private fun MenuEscenario(s: Sonando, l: Letra?, alCerrar: () -> Unit, alSincron
 }
 
 @Composable
-private fun FilaMenu(
+internal fun FilaMenu(
     icono: ImageVector, titulo: String, detalle: String? = null, activo: Boolean = false,
     derecha: (@Composable () -> Unit)? = null, alTocar: (() -> Unit)? = null,
 ) {
@@ -573,12 +568,12 @@ private fun FilaMenu(
 }
 
 @Composable
-private fun Separador() {
+internal fun SeparadorMenu() {
     Box(Modifier.padding(horizontal = 18.dp, vertical = 6.dp).fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.08f)))
 }
 
 @Composable
-private fun ChipMenu(texto: String, apagar: Boolean = false, alTocar: () -> Unit) {
+internal fun ChipMenu(texto: String, apagar: Boolean = false, alTocar: () -> Unit) {
     Box(
         Modifier.height(34.dp).pulsable(hundir = 0.94f, alTocar = alTocar).clip(CircleShape)
             .background(if (apagar) A.Rosa.copy(alpha = 0.18f) else FondoBoton).padding(horizontal = 14.dp),
@@ -587,7 +582,7 @@ private fun ChipMenu(texto: String, apagar: Boolean = false, alTocar: () -> Unit
 }
 
 /** Cierra el reproductor y abre la página del artista que suena. */
-private fun irAlArtista(s: Sonando) {
+internal fun irAlArtista(s: Sonando) {
     val nombre = s.c.artistaPrincipal
     PantallaCompleta.si = false
     s.nav.reproductor = false

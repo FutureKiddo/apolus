@@ -1,5 +1,6 @@
-// Amigos en la interfaz: la página «Amigos» (tu código, añadir, solicitudes, qué escucha cada uno), la página de un
-// amigo (lo que suena, a quién más escucha, lo que más pone, lo último) y la fila «Tus amigos» de Inicio.
+// Amigos en la interfaz (0.20): viven dentro de «Tú» (solicitudes, tus amigos en burbujas, lo que suena, «Añadir» con
+// tu código y el suyo), «Tu perfil» (tu foto, tu nombre, tu color, tu código y tus aparatos) y la fila «Tus amigos» de
+// Inicio. La página de cada amigo (y la tuya, tal como la ven) está en Perfil.kt.
 package com.nocheconfy.apolus.ui
 
 import androidx.compose.foundation.Canvas
@@ -158,11 +159,12 @@ fun haceCuanto(cuando: Long, ahora: Long): String {
 fun PortadaPista(p: Pista, modifier: Modifier = Modifier, lado: Int = 256, forma: Shape = esquinas(14)) {
     val local = remember(p.titulo, p.artista) { Amigos.local(p) }
     if (local != null) Portada(local, modifier, lado = lado, forma = forma)
-    else PortadaUrl(p.portada, modifier, lado = lado, forma = forma, semilla = (p.titulo + p.artista).hashCode().toLong())
+    else PortadaUrl(p.portada ?: p.video?.let { "https://i.ytimg.com/vi/$it/hqdefault.jpg" }, modifier, lado = lado, forma = forma,
+        semilla = (p.titulo + p.artista).hashCode().toLong())
 }
 
 /** Escucha lo que ha puesto un amigo (desde [i], con lo que viene detrás si se puede poner sin buscar). */
-private fun escuchar(alcance: CoroutineScope, pistas: List<Pista>, i: Int, nombre: String) {
+internal fun escuchar(alcance: CoroutineScope, pistas: List<Pista>, i: Int, nombre: String) {
     alcance.launch {
         val primera = Amigos.cancionDe(pistas[i])
         if (primera == null) {
@@ -176,7 +178,7 @@ private fun escuchar(alcance: CoroutineScope, pistas: List<Pista>, i: Int, nombr
 
 /** Mientras se ve algo de amigos: se vuelve a preguntar cada 30 segundos. */
 @Composable
-private fun SeguirAmigos() {
+internal fun SeguirAmigos() {
     val perfil by Amigos.perfil.collectAsState()
     LaunchedEffect(perfil?.id) {
         if (perfil == null) return@LaunchedEffect
@@ -218,14 +220,9 @@ private fun Campo(
     }
 }
 
-@Composable
-private fun TituloGrupo(texto: String, modifier: Modifier = Modifier, sinHueco: Boolean = false) {
-    Text(texto, style = titulo(22), modifier = modifier.padding(start = 4.dp, top = if (sinHueco) 2.dp else 28.dp, bottom = 10.dp))
-}
-
 /** Una cosa que hacer con su icono (como las filas de «Tú»). */
 @Composable
-private fun FilaAccion(icono: androidx.compose.ui.graphics.vector.ImageVector, color: Color, nombre: String, detalle: String, alTocar: () -> Unit) {
+internal fun FilaAccion(icono: androidx.compose.ui.graphics.vector.ImageVector, color: Color, nombre: String, detalle: String, alTocar: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(onClick = alTocar).padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -240,17 +237,21 @@ private fun FilaAccion(icono: androidx.compose.ui.graphics.vector.ImageVector, c
     }
 }
 
-// ---------------------------------------------------------------- la página «Amigos»
+// ---------------------------------------------------------------- tus amigos, dentro de «Tú»
 
+/** Para las capturas: abrir «Añadir amigos» nada más entrar en «Tú». */
+object AnadirAlAbrir {
+    var si by mutableStateOf(false)
+}
+
+/** Para las capturas: abrir «Unir a otro perfil tuyo» nada más entrar en «Tu perfil». */
+object UnirAlAbrir {
+    var si by mutableStateOf(false)
+}
+
+/** Mientras se ven tus amigos (se pinta «Tú»): no hace falta avisar de solicitudes, ya las ves. */
 @Composable
-fun AmigosPantalla(nav: Navegacion) {
-    val perfil by Amigos.perfil.collectAsState()
-    val sabido by Amigos.sabido.collectAsState()
-    val fallo by Amigos.fallo.collectAsState()
-    val lista by Amigos.lista.collectAsState()
-    val alcance = rememberCoroutineScope()
-    SeguirAmigos()
-    // mientras se ve (se pinta) esta página no hace falta avisar de solicitudes: ya las ves
+private fun MirandoAmigos() {
     LaunchedEffect(Unit) {
         while (true) {
             withFrameNanos { }
@@ -259,47 +260,404 @@ fun AmigosPantalla(nav: Navegacion) {
         }
     }
     DisposableEffect(Unit) { onDispose { Amigos.miradoEn = 0 } }
+}
+
+/**
+ * Tus amigos en «Tú» (0.20: ya no tienen página aparte). Arriba, quien te quiere añadir; luego «Amigos» con «Añadir»
+ * (tu código y el suyo, en una ventana), tus amigos en burbujas (con un aro verde si están escuchando algo), lo que
+ * suena ahora, las solicitudes que esperan respuesta y cómo ven tu perfil. Sin perfil: crearlo aquí mismo.
+ */
+@Composable
+fun AmigosEnTu(nav: Navegacion) {
+    if (!Amigos.disponible) return
+    val perfil by Amigos.perfil.collectAsState()
+    val sabido by Amigos.sabido.collectAsState()
+    val fallo by Amigos.fallo.collectAsState()
+    val lista by Amigos.lista.collectAsState()
+    val alcance = rememberCoroutineScope()
+    var anadir by remember { mutableStateOf(AnadirAlAbrir.si) }
+    LaunchedEffect(Unit) { AnadirAlAbrir.si = false }
+    SeguirAmigos()
     // al abrir: quién es este aparato (si aún no se sabe) y lo tuyo al día
     LaunchedEffect(Unit) {
         if (!sabido) runCatching { Amigos.entrar() }
         Amigos.resumenSiToca()
     }
-    PaginaAjuste(nav, "Amigos") {
-        val p = perfil
+    val p = perfil
+    Column(Modifier.fillMaxWidth().padding(top = 22.dp)) {
         when {
-            !Amigos.disponible -> item { Vacio("Esta copia de Apolus no tiene amigos") }
-            p == null && !sabido -> item {
-                Column(Modifier.fillMaxWidth().vidrio(RoundedCornerShape(26.dp)).padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(if (fallo != null) fallo.orEmpty() else "Conectando…", style = titulo(22))
-                    if (fallo != null) BotonPastilla("Reintentar", Ic.Reintentar) { alcance.launch { runCatching { Amigos.entrar() } } }
+            p == null && !sabido -> Row(
+                Modifier.padding(horizontal = 16.dp).fillMaxWidth().vidrio(RoundedCornerShape(24.dp)).padding(18.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(fallo ?: "Conectando con tus amigos…", style = cuerpo(15, A.Suave), modifier = Modifier.weight(1f))
+                if (fallo != null) BotonIcono(Ic.Reintentar, "Reintentar", tam = 40.dp, iconoTam = 17.dp) {
+                    alcance.launch { runCatching { Amigos.entrar() } }
                 }
             }
-            p == null -> bienvenida(alcance)
-            else -> conPerfil(nav, alcance, lista, p.nombre)
+            p == null -> TarjetaBienvenida(alcance)
+            else -> {
+                MirandoAmigos()
+                ConPerfilEnTu(nav, p, lista, alcance) { anadir = true }
+            }
+        }
+    }
+    if (anadir && p != null) Dialog(onDismissRequest = { anadir = false }) { ContenidoAnadir(p) { anadir = false } }
+}
+
+@Composable
+private fun ConPerfilEnTu(
+    nav: Navegacion, p: com.nocheconfy.apolus.amigos.Perfil, lista: com.nocheconfy.apolus.amigos.ListaAmigos, alcance: CoroutineScope,
+    alAnadir: () -> Unit,
+) {
+    val ahora = lista.ahora()
+    val vivos = lista.amigos.filter { it.compartir && it.sonando?.vivo(ahora) == true }
+    // quien te quiere añadir, lo primero
+    if (lista.pedidas.isNotEmpty()) Column(
+        Modifier.padding(start = 16.dp, end = 16.dp, bottom = 22.dp).fillMaxWidth().entrada().vidrio(RoundedCornerShape(24.dp))
+            .padding(start = 14.dp, end = 10.dp, top = 14.dp, bottom = 4.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(8.dp).clip(CircleShape).background(A.Rosa))
+            Text(
+                if (lista.pedidas.size == 1) "Te quiere añadir" else "Te quieren añadir · ${lista.pedidas.size}",
+                style = cuerpo(14, A.Texto, FontWeight.SemiBold), modifier = Modifier.padding(start = 8.dp),
+            )
+        }
+        for (s in lista.pedidas) androidx.compose.runtime.key("p-${s.id}") { FilaSolicitud(s, ahora, alcance) }
+    }
+    // «Amigos» y «Añadir»
+    Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Amigos", style = titulo(22))
+            Text(
+                when {
+                    lista.amigos.isEmpty() -> "Tu código: ${p.codigo.chunked(3).joinToString(" ")}"
+                    vivos.isNotEmpty() -> "${cuantosAmigos(lista.amigos.size)} · ${vivos.size} escuchando ahora"
+                    else -> cuantosAmigos(lista.amigos.size)
+                },
+                style = cuerpo(13, A.Suave), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            Modifier.height(38.dp).pulsable(hundir = 0.94f, crecer = 1.03f, alTocar = alAnadir).clip(CircleShape).background(A.VidrioFuerte)
+                .padding(start = 12.dp, end = 16.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(Ic.Anadir, null, Modifier.size(16.dp), tint = A.Texto)
+            Text("Añadir", style = cuerpo(14, A.Texto, FontWeight.SemiBold))
+        }
+    }
+    if (lista.amigos.isEmpty()) TarjetaSinAmigos(p, alAnadir)
+    else {
+        // primero quien escucha algo ahora; luego, quien ha escuchado algo hace menos
+        val orden = lista.amigos.sortedWith(
+            compareByDescending<Amigo> { it.compartir && it.sonando?.vivo(ahora) == true }.thenByDescending { it.sonando?.en ?: it.visto }
+        )
+        LazyRow(
+            Modifier.padding(top = 14.dp), contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            items(orden, key = { it.id }) { a -> BurbujaAmigo(a, ahora) { nav.abrir(Pagina.Amigo(a.id)) } }
+            item(key = "+anadir") { BurbujaAnadir(alAnadir) }
+        }
+    }
+    // lo que suena ahora, en grande, para ponerlo tú también
+    if (vivos.isNotEmpty()) Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
+        for (a in vivos.take(3)) androidx.compose.runtime.key("v-${a.id}") { TarjetaEscuchando(a, nav, alcance) }
+    }
+    // las tuyas que aún no han contestado
+    if (lista.enviadas.isNotEmpty()) Column(Modifier.padding(start = 16.dp, end = 16.dp, top = if (vivos.isEmpty()) 14.dp else 4.dp)) {
+        Text("Esperando respuesta", style = cuerpo(13, A.Tenue, FontWeight.SemiBold), modifier = Modifier.padding(start = 4.dp, bottom = 2.dp))
+        for (s in lista.enviadas) androidx.compose.runtime.key("e-${s.id}") {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                AvatarAmigo(s.nombre, s.color, 38.dp, id = s.id, foto = s.foto)
+                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                    Text(s.nombre, style = cuerpo(15, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Solicitud enviada ${haceCuanto(s.creada, ahora)}", style = cuerpo(12, A.Tenue), maxLines = 1)
+                }
+                Text(
+                    "Retirar", style = cuerpo(14, A.Suave, FontWeight.SemiBold),
+                    modifier = Modifier.clip(CircleShape).clickable { alcance.launch { runCatching { Amigos.quitar(s.id) } } }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+    }
+    // cómo te ven ellos: tu perfil tal como les llega
+    Row(
+        Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp).fillMaxWidth().pulsable(hundir = 0.98f) { nav.abrir(Pagina.Amigo(p.id)) }
+            .vidrio(RoundedCornerShape(22.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(A.Celeste.copy(alpha = 0.18f)), contentAlignment = Alignment.Center) {
+            Icon(Ic.Ojo, null, Modifier.size(20.dp), tint = A.Celeste)
+        }
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text("Así te ven tus amigos", style = cuerpo(16, A.Texto, FontWeight.SemiBold), maxLines = 1)
+            Text(
+                if (p.compartir) "Tu perfil tal como les llega: tus listas, lo que más escuchas…" else "No compartes lo que escuchas: solo ven tu nombre y tu foto",
+                style = cuerpo(13, A.Suave), maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(Ic.Derecha, null, Modifier.size(18.dp), tint = A.Tenue)
+    }
+}
+
+private fun cuantosAmigos(n: Int) = if (n == 1) "1 amigo" else "$n amigos"
+
+/** Lo corto que sale bajo cada burbuja: si escucha algo ahora o desde cuándo no. */
+private fun estadoCorto(a: Amigo, ahora: Long): String {
+    val s = a.sonando
+    return when {
+        !a.compartir -> "No comparte"
+        s == null -> haceCuanto(a.visto, ahora)
+        s.vivo(ahora) -> "Escuchando"
+        s.pausa && ahora - s.en < 30 * 60_000 -> "En pausa"
+        else -> haceCuanto(s.en, ahora)
+    }
+}
+
+/** Un amigo en burbuja: su foto (con un aro verde y unas barritas si está escuchando algo), su nombre y cómo está. */
+@Composable
+private fun BurbujaAmigo(a: Amigo, ahora: Long, alTocar: () -> Unit) {
+    val vivo = a.compartir && a.sonando?.vivo(ahora) == true
+    Column(
+        Modifier.width(76.dp).entrada().pulsable(hundir = 0.94f, crecer = 1.04f, alTocar = alTocar),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(74.dp), contentAlignment = Alignment.Center) {
+            if (vivo) Box(Modifier.matchParentSize().border(2.5.dp, A.VerdeVivo, CircleShape))
+            AvatarAmigo(a.nombre, a.color, 62.dp, id = a.id, foto = a.foto)
+            if (vivo) Box(
+                Modifier.align(Alignment.BottomEnd).size(24.dp).clip(CircleShape).background(Color(0xFF0B0B0D)),
+                contentAlignment = Alignment.Center,
+            ) { Ecualizador(Modifier.size(11.dp), A.VerdeVivo) }
+        }
+        Text(
+            a.nombre.trim().substringBefore(' '), style = cuerpo(13, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        Text(estadoCorto(a, ahora), style = cuerpo(11, if (vivo) A.VerdeVivo else A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** La última burbuja: añadir a alguien. */
+@Composable
+private fun BurbujaAnadir(alTocar: () -> Unit) {
+    Column(
+        Modifier.width(76.dp).pulsable(hundir = 0.94f, crecer = 1.04f, alTocar = alTocar),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(74.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(62.dp).clip(CircleShape).background(A.Vidrio).border(1.5.dp, Color.White.copy(alpha = 0.18f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Ic.Anadir, "Añadir", Modifier.size(24.dp), tint = A.Texto) }
+        }
+        Text("Añadir", style = cuerpo(13, A.Texto, FontWeight.SemiBold), modifier = Modifier.padding(top = 6.dp))
+        Text("con su código", style = cuerpo(11, A.Tenue), maxLines = 1)
+    }
+}
+
+/** Aún sin amigos: tu código en grande, para pasarlo, y cómo añadir el suyo. */
+@Composable
+private fun TarjetaSinAmigos(p: com.nocheconfy.apolus.amigos.Perfil, alAnadir: () -> Unit) {
+    val ctx = LocalContexto.current
+    val portapapeles = LocalClipboardManager.current
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp).fillMaxWidth().entrada().vidrio(RoundedCornerShape(26.dp)).padding(20.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy((-12).dp)) {
+            for ((n, c) in listOf("A" to 18, "M" to 210, "L" to 300)) AvatarAmigo(n, c, 44.dp, Modifier.border(3.dp, Color(0xFF1A1A1D), CircleShape))
+        }
+        Text("Aún no tienes amigos aquí", style = titulo(21), modifier = Modifier.padding(top = 14.dp))
+        Text(
+            "Pásales tu código o pon el suyo. En cuanto acepten, verás lo que escuchan y sus listas.",
+            style = cuerpo(14, A.Suave), modifier = Modifier.padding(top = 4.dp),
+        )
+        Text("TU CÓDIGO", style = cuerpo(11, A.Suave, FontWeight.Bold), letterSpacing = 2.sp, modifier = Modifier.padding(top = 16.dp))
+        Text(p.codigo.chunked(3).joinToString(" "), style = titulo(34).copy(letterSpacing = 5.sp))
+        Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            BotonPastilla("Compartir", Ic.Exportar) {
+                if (!com.nocheconfy.apolus.plataforma.compartirTexto(ctx, textoCodigo(p))) {
+                    portapapeles.setText(AnnotatedString(p.codigo))
+                    Avisos.decir("Código copiado")
+                }
+            }
+            BotonPastilla("Poner el suyo", blanco = false, alTocar = alAnadir)
         }
     }
 }
 
-/** Sin perfil: elige tu nombre (o usa el de otro aparato tuyo). */
-private fun LazyListScope.bienvenida(alcance: CoroutineScope) {
-    item {
-        var nombre by remember { mutableStateOf("") }
-        var ocupado by remember { mutableStateOf(false) }
-        Column(Modifier.fillMaxWidth().entrada().vidrio(RoundedCornerShape(28.dp)).padding(22.dp)) {
-            Row(horizontalArrangement = Arrangement.spacedBy((-12).dp)) {
-                for ((n, c) in listOf("A" to 18, "M" to 210, "L" to 300)) AvatarAmigo(n, c, 52.dp, Modifier.border(3.dp, Color(0xFF1A1A1D), CircleShape))
+private fun textoCodigo(p: com.nocheconfy.apolus.amigos.Perfil) = "Añádeme en Apolus: mi código de amigo es ${p.codigo}"
+
+/** Lo de dentro de «Añadir amigos»: tu código (para pasarlo) y el suyo. Aparte, para verlo en las capturas. */
+@Composable
+internal fun ContenidoAnadir(p: com.nocheconfy.apolus.amigos.Perfil, alCerrar: () -> Unit) {
+    val ctx = LocalContexto.current
+    val portapapeles = LocalClipboardManager.current
+    val alcance = rememberCoroutineScope()
+    var codigo by remember { mutableStateOf("") }
+    var ocupado by remember { mutableStateOf(false) }
+    Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color(0xFF1E1E21)).padding(22.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Añadir amigos", style = titulo(24), modifier = Modifier.weight(1f))
+            BotonIcono(Ic.Cerrar, "Cerrar", tam = 38.dp, iconoTam = 15.dp, alTocar = alCerrar)
+        }
+        Text("Os añadís con vuestros códigos. Cuando acepte, veréis lo que escucha el otro.", style = cuerpo(14, A.Suave),
+            modifier = Modifier.padding(top = 4.dp))
+        Column(Modifier.padding(top = 18.dp).fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = 0.06f)).padding(18.dp)) {
+            Text("TU CÓDIGO", style = cuerpo(11, A.Suave, FontWeight.Bold), letterSpacing = 2.sp)
+            Text(p.codigo.chunked(3).joinToString(" "), style = titulo(40).copy(letterSpacing = 6.sp), modifier = Modifier.padding(top = 2.dp))
+            Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                BotonPastilla("Compartir", Ic.Exportar) {
+                    if (!com.nocheconfy.apolus.plataforma.compartirTexto(ctx, textoCodigo(p))) {
+                        portapapeles.setText(AnnotatedString(p.codigo))
+                        Avisos.decir("Código copiado")
+                    }
+                }
+                BotonPastilla("Copiar", blanco = false) {
+                    portapapeles.setText(AnnotatedString(p.codigo))
+                    Avisos.decir("Código copiado")
+                }
             }
-            Text("Lo que escuchan tus amigos", style = titulo(28), modifier = Modifier.padding(top = 18.dp))
+        }
+        Text("El suyo", style = cuerpo(15, A.Texto, FontWeight.SemiBold), modifier = Modifier.padding(start = 4.dp, top = 20.dp, bottom = 10.dp))
+        Campo(codigo, { codigo = it.take(6) }, "Código de tu amigo", if (ocupado) "…" else "Añadir", codigo = true) {
+            if (ocupado) return@Campo
+            ocupado = true
+            alcance.launch {
+                try {
+                    Avisos.decir(Amigos.pedir(codigo))
+                    codigo = ""
+                    alCerrar()
+                } catch (e: FalloNube) {
+                    Avisos.decir(e.message ?: "No se ha podido")
+                } finally {
+                    ocupado = false
+                }
+            }
+        }
+    }
+}
+
+/** Sin perfil (en «Tú»): elige tu nombre, o usa el de otro aparato tuyo. */
+@Composable
+private fun TarjetaBienvenida(alcance: CoroutineScope) {
+    var nombre by remember { mutableStateOf("") }
+    var ocupado by remember { mutableStateOf(false) }
+    var otro by remember { mutableStateOf(false) }
+    Column(Modifier.padding(horizontal = 16.dp).fillMaxWidth().entrada().vidrio(RoundedCornerShape(28.dp)).padding(22.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy((-12).dp)) {
+            for ((n, c) in listOf("A" to 18, "M" to 210, "L" to 300)) AvatarAmigo(n, c, 48.dp, Modifier.border(3.dp, Color(0xFF1A1A1D), CircleShape))
+        }
+        Text("Lo que escuchan tus amigos", style = titulo(26), modifier = Modifier.padding(top = 16.dp))
+        Text(
+            "Elige el nombre que verán. Os añadís con vuestro código y ves lo que escuchan; ellos ven lo tuyo solo si quieres.",
+            style = cuerpo(15, A.Suave), modifier = Modifier.padding(top = 6.dp, bottom = 16.dp),
+        )
+        Campo(nombre, { nombre = it }, "Tu nombre", if (ocupado) "…" else "Crear") {
+            if (ocupado) return@Campo
+            ocupado = true
+            alcance.launch {
+                try {
+                    Amigos.crear(nombre)
+                } catch (e: FalloNube) {
+                    Avisos.decir(e.message ?: "No se ha podido")
+                } finally {
+                    ocupado = false
+                }
+            }
+        }
+        // si ya lo usas en otro aparato, el mismo perfil (y no uno nuevo para cada aparato)
+        Text("¿Ya usas Apolus en tu móvil, tu tablet o tu PC?", style = cuerpo(14, A.Suave),
+            modifier = Modifier.padding(start = 4.dp, top = 18.dp, bottom = 10.dp))
+        BotonPastilla("Ya tengo perfil en otro aparato", Ic.Aparatos, blanco = false, modifier = Modifier.fillMaxWidth()) { otro = true }
+    }
+    if (otro) Dialog(onDismissRequest = { otro = false }) { ContenidoUnirPerfil { otro = false } }
+}
+
+// ---------------------------------------------------------------- el mismo perfil en todos tus aparatos
+
+/**
+ * Lo de dentro de «Unir a otro perfil tuyo» (o, sin perfil, «Ya tengo perfil en otro aparato»): el código de 8 letras
+ * que da tu otro aparato y, antes de unir, de quién es y qué pasará con el perfil de aquí. Aparte, para las capturas
+ * ([prueba]: ya en el segundo paso, con ese perfil).
+ */
+@Composable
+internal fun ContenidoUnirPerfil(prueba: com.nocheconfy.apolus.amigos.PerfilCodigo? = null, alCerrar: () -> Unit) {
+    val perfil by Amigos.perfil.collectAsState()
+    val alcance = rememberCoroutineScope()
+    var codigo by remember { mutableStateOf(if (prueba != null) "K7QM2XPA" else "") }
+    var visto by remember { mutableStateOf(prueba) }
+    var ocupado by remember { mutableStateOf(false) }
+    val p = perfil
+    Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color(0xFF1E1E21)).padding(22.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (p != null) "Unir a otro perfil tuyo" else "Tu perfil de otro aparato", style = titulo(22), modifier = Modifier.weight(1f))
+            BotonIcono(Ic.Cerrar, "Cerrar", tam = 38.dp, iconoTam = 15.dp, alTocar = alCerrar)
+        }
+        val v = visto
+        if (v == null) {
             Text(
-                "Elige el nombre que verán. Os añadís con vuestro código y ves lo que escuchan; ellos ven lo tuyo solo si quieres.",
-                style = cuerpo(15, A.Suave), modifier = Modifier.padding(top = 8.dp, bottom = 18.dp),
+                (if (p != null) "¿Tienes otro perfil en tu móvil, tu tablet o tu PC? Júntalos en uno. " else "") +
+                    "En ese aparato, Tú › Editar perfil › «Usar en otro aparato» te da un código de 8 letras.",
+                style = cuerpo(15, A.Suave), modifier = Modifier.padding(top = 6.dp, bottom = 18.dp),
             )
-            Campo(nombre, { nombre = it }, "Tu nombre", if (ocupado) "…" else "Crear") {
+            Campo(codigo, { codigo = it }, "Código de 8 letras", if (ocupado) "…" else "Seguir", codigo = true) {
                 if (ocupado) return@Campo
+                if (codigo.length < 8) {
+                    Avisos.decir("El código tiene 8 letras")
+                    return@Campo
+                }
                 ocupado = true
                 alcance.launch {
                     try {
-                        Amigos.crear(nombre)
+                        visto = Amigos.verCodigo(codigo)
+                    } catch (e: FalloNube) {
+                        Avisos.decir(e.message ?: "No se ha podido")
+                    } finally {
+                        ocupado = false
+                    }
+                }
+            }
+            return@Column
+        }
+        // de quién es el código
+        Row(Modifier.padding(top = 18.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            AvatarAmigo(v.nombre, v.color, 64.dp, id = v.id, foto = v.foto)
+            Column(Modifier.weight(1f).padding(start = 14.dp)) {
+                Text(v.nombre, style = titulo(22), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (v.aparatos == 1) "Tu perfil en 1 aparato" else "Tu perfil en ${v.aparatos} aparatos", style = cuerpo(13, A.Tenue))
+            }
+        }
+        val este = Dispositivo.este.replaceFirstChar { it.uppercase() }
+        Text(
+            when {
+                v.mismo -> "$este ya usa este perfil."
+                p == null -> "$este usará este perfil: tu nombre, tu foto y tus amigos."
+                p.aparatos > 1 -> "$este deja «${p.nombre}», que sigue en " +
+                    (if (p.aparatos == 2) "tu otro aparato" else "tus otros ${p.aparatos - 1} aparatos") + ", y pasa a usar «${v.nombre}»."
+                else -> "«${p.nombre}» se junta con «${v.nombre}»: tus amigos y tus solicitudes de aquí pasan con él. Te quedas con el " +
+                    "nombre, la foto y el código de amigo de «${v.nombre}»."
+            },
+            style = cuerpo(15, A.Suave), modifier = Modifier.padding(top = 16.dp),
+        )
+        if (!v.mismo && p != null && p.aparatos <= 1) {
+            Text("No se puede deshacer.", style = cuerpo(13, A.Tenue), modifier = Modifier.padding(top = 6.dp))
+        }
+        Row(Modifier.padding(top = 20.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (v.mismo) {
+                BotonPastilla("Hecho", Ic.Hecho, modifier = Modifier.weight(1f), alTocar = alCerrar)
+                return@Row
+            }
+            BotonPastilla("Atrás", blanco = false, modifier = Modifier.weight(1f)) { visto = null }
+            BotonPastilla(if (ocupado) "Uniendo…" else "Unir", Ic.Cadena, modifier = Modifier.weight(1f)) {
+                if (ocupado || prueba != null) return@BotonPastilla
+                ocupado = true
+                alcance.launch {
+                    try {
+                        Amigos.unirAparato(codigo)
+                        Avisos.decir("Listo: ${Dispositivo.este} usa «${v.nombre}»")
+                        alCerrar()
                     } catch (e: FalloNube) {
                         Avisos.decir(e.message ?: "No se ha podido")
                     } finally {
@@ -309,175 +667,212 @@ private fun LazyListScope.bienvenida(alcance: CoroutineScope) {
             }
         }
     }
-    item {
-        var codigo by remember { mutableStateOf("") }
-        Column(Modifier.padding(top = 26.dp)) {
-            Text("¿Ya lo tienes en otro aparato?", style = cuerpo(16, A.Texto, FontWeight.SemiBold), modifier = Modifier.padding(start = 4.dp))
-            Text(
-                "En el otro, Amigos › «Usar en otro aparato» te da un código de 8 letras.",
-                style = cuerpo(13, A.Suave), modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 12.dp),
-            )
-            Campo(codigo, { codigo = it }, "Código de 8 letras", "Usar", codigo = true) {
-                alcance.launch {
-                    try {
-                        Amigos.unirAparato(codigo)
-                        Avisos.decir("Listo: ${Dispositivo.este} usa tu perfil")
-                    } catch (e: FalloNube) {
-                        Avisos.decir(e.message ?: "No se ha podido")
-                    }
-                }
-            }
-        }
-    }
-}
-
-private fun LazyListScope.conPerfil(nav: Navegacion, alcance: CoroutineScope, lista: com.nocheconfy.apolus.amigos.ListaAmigos, miNombre: String) {
-    item {
-        // con sitio (tablet, PC): a la izquierda lo tuyo; a la derecha, tus amigos
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (maxWidth >= 760.dp) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                Column(Modifier.weight(0.45f)) {
-                    TuTarjeta()
-                    CampoAnadir(alcance)
-                    AjustesPerfil(miNombre, alcance)
-                }
-                Column(Modifier.weight(0.55f)) { ListasAmigos(nav, alcance, lista, arriba = true) }
-            } else Column {
-                TuTarjeta()
-                CampoAnadir(alcance)
-                ListasAmigos(nav, alcance, lista)
-                AjustesPerfil(miNombre, alcance)
-            }
-        }
-    }
-}
-
-/** Para añadir a alguien con su código. */
-@Composable
-private fun CampoAnadir(alcance: CoroutineScope) {
-    var codigo by remember { mutableStateOf("") }
-    Column(Modifier.padding(top = 22.dp)) {
-        Campo(codigo, { codigo = it.take(6) }, "Código de un amigo", "Añadir", codigo = true) {
-            alcance.launch {
-                try {
-                    Avisos.decir(Amigos.pedir(codigo))
-                    codigo = ""
-                } catch (e: FalloNube) {
-                    Avisos.decir(e.message ?: "No se ha podido")
-                }
-            }
-        }
-    }
 }
 
 /**
- * Las solicitudes, quién escucha ahora, tus amigos y las que esperan respuesta. [arriba]: va en su propia columna, al
- * lado de tu tarjeta (el primer título sin hueco encima, para que empiecen a la misma altura).
+ * Lo de dentro de «Usar en otro aparato»: el código (8 letras, 10 minutos, una vez) y dónde ponerlo. Mientras está
+ * abierto mira cada pocos segundos si otro aparato lo ha usado; entonces lo dice y deja pedir otro (para el siguiente).
+ * Aparte, para las capturas ([unidosPrueba]: como si ya lo hubieran usado).
  */
 @Composable
-private fun ListasAmigos(nav: Navegacion, alcance: CoroutineScope, lista: com.nocheconfy.apolus.amigos.ListaAmigos, arriba: Boolean = false) {
-    val ahora = lista.ahora()
-    var primero = arriba
-    @Composable
-    fun Titulo(t: String) {
-        TituloGrupo(t, sinHueco = primero)
-        primero = false
+internal fun ContenidoCodigoAparato(codigo: String, caduca: Long, unidosPrueba: Int? = null, alOtro: () -> Unit, alCerrar: () -> Unit) {
+    val perfil by Amigos.perfil.collectAsState()
+    // cuántos aparatos tenía tu perfil al sacar este código
+    val antes = remember(codigo) { perfil?.aparatos ?: 1 }
+    val ahora = unidosPrueba ?: (perfil?.aparatos ?: 1)
+    val usado = ahora > antes
+    var queda by remember(codigo) { mutableStateOf(caduca - System.currentTimeMillis()) }
+    LaunchedEffect(codigo) { while (queda > 0) { delay(1000); queda = caduca - System.currentTimeMillis() } }
+    LaunchedEffect(codigo, usado) {
+        if (usado || unidosPrueba != null) {
+            // el que se ha unido puede traer amigos (si su perfil se ha juntado con este)
+            if (usado && unidosPrueba == null) runCatching { Amigos.refrescar() }
+            return@LaunchedEffect
+        }
+        while (caduca > System.currentTimeMillis()) {
+            delay(3_000)
+            runCatching { Amigos.entrar() }
+        }
     }
-    Column {
-        if (lista.pedidas.isNotEmpty()) {
-            Titulo(if (lista.pedidas.size == 1) "Te quiere añadir" else "Te quieren añadir")
-            for (s in lista.pedidas) androidx.compose.runtime.key("p-${s.id}") { FilaSolicitud(s, ahora, alcance) }
-        }
-        val (ahoraSuenan, resto) = lista.amigos.partition { it.compartir && it.sonando?.vivo(ahora) == true }
-        if (ahoraSuenan.isNotEmpty()) {
-            Titulo("Escuchando ahora")
-            for (a in ahoraSuenan) androidx.compose.runtime.key("v-${a.id}") { TarjetaEscuchando(a, nav, alcance) }
-        }
-        if (resto.isNotEmpty()) {
-            Titulo(if (ahoraSuenan.isEmpty()) "Tus amigos" else "Los demás")
-            Column(Modifier.fillMaxWidth().vidrio(RoundedCornerShape(24.dp)).padding(vertical = 6.dp)) {
-                for (a in resto.sortedByDescending { it.sonando?.en ?: it.visto }) androidx.compose.runtime.key(a.id) {
-                    FilaAmigo(a, ahora) { nav.abrir(Pagina.Amigo(a.id)) }
-                }
+    Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color(0xFF1E1E21)).padding(24.dp)) {
+        Text("Usar en otro aparato", style = titulo(22))
+        Text(
+            "Pon este código en el otro aparato: Tú › Editar perfil › «Unir a otro perfil tuyo». Si aún no tiene perfil: Tú › " +
+                "«Ya tengo perfil en otro aparato».",
+            style = cuerpo(15, A.Suave), modifier = Modifier.padding(top = 8.dp),
+        )
+        Text(
+            codigo.chunked(4).joinToString(" "), style = titulo(40).copy(letterSpacing = 5.sp, color = if (usado) A.Tenue else A.Texto),
+            modifier = Modifier.padding(top = 18.dp),
+        )
+        if (usado) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(22.dp).clip(CircleShape).background(A.Verde), contentAlignment = Alignment.Center) {
+                Icon(Ic.Visto, null, Modifier.size(14.dp), tint = Color.Black)
             }
-        }
-        if (lista.amigos.isEmpty()) {
-            Column(Modifier.padding(top = if (primero) 0.dp else 26.dp).fillMaxWidth().vidrio(RoundedCornerShape(24.dp)).padding(22.dp)) {
-                Text("Aún no tienes amigos aquí", style = titulo(20))
-                Text(
-                    if (arriba) "Pásales tu código o pon el suyo. En cuanto acepten, verás lo que escuchan."
-                    else "Pásales tu código (arriba) o pon el suyo. En cuanto acepten, verás lo que escuchan.",
-                    style = cuerpo(14, A.Suave), modifier = Modifier.padding(top = 6.dp),
-                )
-            }
-            primero = false
-        }
-        if (lista.enviadas.isNotEmpty()) {
-            Titulo("Esperando respuesta")
-            for (s in lista.enviadas) androidx.compose.runtime.key("e-${s.id}") {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AvatarAmigo(s.nombre, s.color, 44.dp, id = s.id, foto = s.foto)
-                    Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                        Text(s.nombre, style = cuerpo(16, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("Solicitud enviada ${haceCuanto(s.creada, ahora)}", style = cuerpo(13, A.Tenue), maxLines = 1)
-                    }
-                    Text("Retirar", style = cuerpo(14, A.Suave, FontWeight.SemiBold),
-                        modifier = Modifier.clip(CircleShape).clickable { alcance.launch { runCatching { Amigos.quitar(s.id) } } }.padding(horizontal = 12.dp, vertical = 8.dp))
-                }
-            }
+            Text("Hecho: tu perfil ya está en $ahora aparatos", style = cuerpo(14, A.Texto, FontWeight.SemiBold),
+                modifier = Modifier.padding(start = 10.dp))
+        } else Text(
+            if (queda > 0) "Vale ${queda / 60_000}:${"%02d".format((queda / 1000) % 60)} más, una sola vez" else "Ha caducado: pide otro",
+            style = cuerpo(13, A.Tenue), modifier = Modifier.padding(top = 6.dp),
+        )
+        Row(Modifier.padding(top = 20.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // sin icono: en un móvil estrecho no cabría en una línea
+            if (usado || queda <= 0) BotonPastilla("Otro código", blanco = false, modifier = Modifier.weight(1f), alTocar = alOtro)
+            BotonPastilla("Hecho", Ic.Hecho, modifier = Modifier.weight(1f), alTocar = alCerrar)
         }
     }
 }
 
-/** Tu tarjeta: tu nombre, tu código (para pasarlo) y si compartes lo que escuchas. */
+// ---------------------------------------------------------------- «Tu perfil» (editar)
+
+/** Los tonos que se pueden elegir para tu perfil (tu banner, tu color en las listas de tus amigos). */
+private val TONOS_PERFIL = listOf(0, 18, 34, 48, 95, 140, 168, 190, 210, 232, 255, 278, 300, 328)
+
+/**
+ * «Tu perfil»: lo que ven tus amigos (tu foto, tu nombre, tu color y si compartes lo que escuchas), tu código de amigo
+ * y tus aparatos (usar el perfil en otro, quitar este, borrarlo).
+ */
 @Composable
-private fun TuTarjeta() {
+fun EditarPerfilPantalla(nav: Navegacion) {
     val perfil by Amigos.perfil.collectAsState()
-    val p = perfil ?: return
-    val portapapeles = LocalClipboardManager.current
-    val ctx = LocalContexto.current
     val alcance = rememberCoroutineScope()
-    val texto = "Añádeme en Apolus: mi código de amigo es ${p.codigo}"
+    val ctx = LocalContexto.current
+    val portapapeles = LocalClipboardManager.current
+    var codigoAparato by remember { mutableStateOf<Pair<String, Long>?>(null) }
+    var unir by remember { mutableStateOf(UnirAlAbrir.si) }
+    LaunchedEffect(Unit) { UnirAlAbrir.si = false }
+    fun nuevoCodigo() {
+        alcance.launch {
+            runCatching { Amigos.codigoAparato() }.onSuccess { codigoAparato = it }.onFailure { Avisos.decir(it.message ?: "No se ha podido") }
+        }
+    }
+    var renombrar by remember { mutableStateOf(false) }
+    var borrar by remember { mutableStateOf(false) }
+    var salir by remember { mutableStateOf(false) }
     val foto = rememberFotoPerfil()
-    Column(Modifier.fillMaxWidth().entrada().vidrio(RoundedCornerShape(28.dp)).padding(20.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.pulsable(hundir = 0.94f) { foto() }) {
-                AvatarAmigo(p.nombre, p.color, 64.dp, id = p.id, foto = p.foto)
-                Box(
-                    Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp).size(26.dp).clip(CircleShape).background(Color.White)
-                        .border(2.5.dp, Color(0xFF1A1A1D), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) { Icon(Ic.Camara, "Cambiar tu foto", Modifier.size(14.dp), tint = Color.Black) }
-            }
-            Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                Text(p.nombre, style = titulo(24), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (p.aparatos > 1) "Tu perfil · en ${p.aparatos} aparatos" else "Tu perfil", style = cuerpo(13, A.Tenue))
+    PaginaAjuste(nav, "Tu perfil") {
+        val p = perfil
+        if (p == null) {
+            item { Vacio("No tienes perfil en ${Dispositivo.este}") }
+            return@PaginaAjuste
+        }
+        item {
+            Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.pulsable(hundir = 0.95f) { foto() }) {
+                    Box(Modifier.size(118.dp).clip(CircleShape).background(colorVivo(p.color)), contentAlignment = Alignment.Center) {
+                        AvatarAmigo(p.nombre, p.color, 110.dp, id = p.id, foto = p.foto)
+                    }
+                    Box(
+                        Modifier.align(Alignment.BottomEnd).offset((-2).dp, (-2).dp).size(34.dp).clip(CircleShape).background(Color.White)
+                            .border(3.dp, LocalFondo.current, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Ic.Camara, "Cambiar tu foto", Modifier.size(16.dp), tint = Color.Black) }
+                }
+                Text(p.nombre, style = titulo(26), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 14.dp))
+                Text(if (p.aparatos > 1) "En ${p.aparatos} aparatos tuyos" else "En ${Dispositivo.este}", style = cuerpo(13, A.Tenue))
             }
         }
-        Text("TU CÓDIGO DE AMIGO", style = cuerpo(12, A.Suave, FontWeight.Bold), letterSpacing = 2.sp, modifier = Modifier.padding(top = 20.dp))
-        Text(p.codigo.chunked(3).joinToString(" "), style = titulo(44).copy(letterSpacing = 6.sp), modifier = Modifier.padding(top = 4.dp))
-        Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            BotonPastilla("Compartir", Ic.Exportar) {
-                if (!com.nocheconfy.apolus.plataforma.compartirTexto(ctx, texto)) {
-                    portapapeles.setText(AnnotatedString(p.codigo))
-                    Avisos.decir("Código copiado")
+        seccion("Cómo te ven")
+        item {
+            Tarjeta {
+                FilaIr(Ic.Pincel, A.Violeta, "Tu nombre", valor = p.nombre) { renombrar = true }
+                FilaIr(Ic.Camara, A.Azul, if (p.foto != null) "Cambiar tu foto" else "Poner una foto", "La ven tus amigos y a quien le pidas amistad") { foto() }
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp)) {
+                    Text("Tu color", style = cuerpo(16, A.Texto, FontWeight.SemiBold))
+                    Text("El de tu banner y tus iniciales", style = cuerpo(13, A.Suave))
+                    androidx.compose.foundation.layout.FlowRow(
+                        Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        for (h in TONOS_PERFIL) {
+                            val elegido = h == p.color
+                            Box(
+                                Modifier.size(36.dp).clip(CircleShape).border(if (elegido) 2.5.dp else 0.dp, Color.White, CircleShape)
+                                    .padding(if (elegido) 5.dp else 0.dp).clip(CircleShape).background(colorVivo(h))
+                                    .clickable {
+                                        if (!elegido) alcance.launch {
+                                            runCatching { Amigos.cambiarColor(h) }.onFailure { Avisos.decir(it.message ?: "No se ha podido") }
+                                        }
+                                    },
+                            )
+                        }
+                    }
                 }
             }
-            BotonPastilla("Copiar", blanco = false) {
-                portapapeles.setText(AnnotatedString(p.codigo))
-                Avisos.decir("Código copiado")
+        }
+        item {
+            Tarjeta(Modifier.padding(top = 12.dp)) {
+                FilaSi(Ic.Amigos, A.Rosa, "Compartir lo que escucho",
+                    if (p.compartir) "Tus amigos ven lo que suena, tus listas y lo que más escuchas" else "Tus amigos solo ven tu nombre y tu foto",
+                    p.compartir) { si -> alcance.launch { runCatching { Amigos.cambiarCompartir(si) }.onFailure { Avisos.decir(it.message ?: "No se ha podido") } } }
+                FilaIr(Ic.Ojo, A.Celeste, "Ver cómo te ven", "Tu perfil tal como les llega") { nav.abrir(Pagina.Amigo(p.id)) }
             }
         }
-        Box(Modifier.padding(top = 18.dp).fillMaxWidth().height(1.dp).background(A.Linea))
-        Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                Text("Compartir lo que escucho", style = cuerpo(16, A.Texto, FontWeight.SemiBold))
-                Text(
-                    if (p.compartir) "Tus amigos ven lo que suena y lo que más escuchas" else "Tus amigos solo ven tu nombre",
-                    style = cuerpo(13, A.Suave),
-                )
+        seccion("Tu código de amigo", "Pásaselo a quien quieras añadir")
+        item {
+            Tarjeta {
+                Column(Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+                    Text(p.codigo.chunked(3).joinToString(" "), style = titulo(40).copy(letterSpacing = 6.sp))
+                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BotonPastilla("Compartir", Ic.Exportar) {
+                            if (!com.nocheconfy.apolus.plataforma.compartirTexto(ctx, textoCodigo(p))) {
+                                portapapeles.setText(AnnotatedString(p.codigo))
+                                Avisos.decir("Código copiado")
+                            }
+                        }
+                        BotonPastilla("Copiar", blanco = false) {
+                            portapapeles.setText(AnnotatedString(p.codigo))
+                            Avisos.decir("Código copiado")
+                        }
+                    }
+                }
             }
-            Interruptor(p.compartir) { si -> alcance.launch { runCatching { Amigos.cambiarCompartir(si) }.onFailure { Avisos.decir(it.message ?: "No se ha podido") } } }
+        }
+        seccion("Tus aparatos")
+        item {
+            Tarjeta {
+                FilaIr(Ic.Aparatos, A.Verde, "Usar en otro aparato", "Tu móvil, tu PC y tu tablet con el mismo perfil") { nuevoCodigo() }
+                FilaIr(Ic.Cadena, A.Azul, "Unir a otro perfil tuyo", "Si otro aparato tiene su propio perfil, júntalos en uno") { unir = true }
+                if (p.aparatos > 1) FilaIr(Ic.Cerrar, A.Naranja, "Quitar ${Dispositivo.este}", "Tu perfil sigue en tus otros aparatos") { salir = true }
+                FilaIr(Ic.Papelera, A.Rosa, "Borrar tu perfil", "Desapareces de la lista de tus amigos", peligro = true) { borrar = true }
+            }
+        }
+    }
+    codigoAparato?.let { (c, caduca) ->
+        Dialog(onDismissRequest = { codigoAparato = null }) {
+            ContenidoCodigoAparato(c, caduca, alOtro = { nuevoCodigo() }) { codigoAparato = null }
+        }
+    }
+    if (unir) Dialog(onDismissRequest = { unir = false }) { ContenidoUnirPerfil { unir = false } }
+    val p = perfil
+    if (renombrar && p != null) {
+        Dialog(onDismissRequest = { renombrar = false }) {
+            var nombre by remember { mutableStateOf(p.nombre) }
+            Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color(0xFF1E1E21)).padding(22.dp)) {
+                Text("Tu nombre", style = titulo(22), modifier = Modifier.padding(bottom = 14.dp))
+                Campo(nombre, { nombre = it }, "Tu nombre", "Guardar") {
+                    alcance.launch {
+                        runCatching { Amigos.cambiarNombre(nombre) }.onSuccess { renombrar = false }.onFailure { Avisos.decir(it.message ?: "No se ha podido") }
+                    }
+                }
+            }
+        }
+    }
+    if (salir) Confirmar(
+        "¿Quitar ${Dispositivo.este}?", "Tu perfil y tus amigos siguen en tus otros aparatos. Aquí ya no saldrán.", "Quitar",
+        { salir = false },
+    ) {
+        salir = false
+        alcance.launch {
+            runCatching { Amigos.salir(false) }.onSuccess { nav.ir(Seccion.Tu) }.onFailure { Avisos.decir(it.message ?: "No se ha podido") }
+        }
+    }
+    if (borrar) Confirmar(
+        "¿Borrar tu perfil?", "Desapareces de la lista de todos tus amigos y se borra lo que compartías. No se puede deshacer.", "Borrar",
+        { borrar = false },
+    ) {
+        borrar = false
+        alcance.launch {
+            runCatching { Amigos.salir(true) }.onSuccess { nav.ir(Seccion.Tu) }.onFailure { Avisos.decir(it.message ?: "No se ha podido") }
         }
     }
 }
@@ -487,7 +882,7 @@ private fun TuTarjeta() {
  * y se sube. Devuelve cómo empezar.
  */
 @Composable
-private fun rememberFotoPerfil(): () -> Unit {
+internal fun rememberFotoPerfil(): () -> Unit {
     val perfil by Amigos.perfil.collectAsState()
     var elegida by remember { mutableStateOf<ImageBitmap?>(null) }
     var opciones by remember { mutableStateOf(false) }
@@ -613,21 +1008,19 @@ internal fun EncuadreFoto(img: ImageBitmap, alListo: () -> Unit, alCancelar: () 
     }
 }
 
+/** Quien te quiere añadir (dentro de su tarjeta, en «Tú»): rechazar o aceptar. */
 @Composable
 private fun FilaSolicitud(s: Solicitud, ahora: Long, alcance: CoroutineScope) {
-    Row(
-        Modifier.fillMaxWidth().padding(bottom = 8.dp).vidrio(RoundedCornerShape(22.dp)).padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         AvatarAmigo(s.nombre, s.color, 46.dp, id = s.id, foto = s.foto)
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(s.nombre, style = cuerpo(16, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(haceCuanto(s.creada, ahora).replaceFirstChar { it.uppercase() }, style = cuerpo(13, A.Tenue), maxLines = 1)
         }
-        BotonIcono(Ic.Cerrar, "Rechazar", tam = 42.dp, iconoTam = 16.dp) { alcance.launch { runCatching { Amigos.responder(s.id, false) } } }
+        BotonIcono(Ic.Cerrar, "Rechazar", tam = 40.dp, iconoTam = 15.dp) { alcance.launch { runCatching { Amigos.responder(s.id, false) } } }
         Spacer(Modifier.width(8.dp))
         Box(
-            Modifier.height(42.dp).clip(CircleShape).background(Color.White).clickable {
+            Modifier.height(40.dp).clip(CircleShape).background(Color.White).clickable {
                 alcance.launch {
                     runCatching { Amigos.responder(s.id, true) }
                         .onSuccess { Avisos.decir("Ya sois amigos: ${s.nombre}") }
@@ -668,244 +1061,13 @@ private fun TarjetaEscuchando(a: Amigo, nav: Navegacion, alcance: CoroutineScope
     }
 }
 
-/** Lo que dice un amigo debajo de su nombre: lo que suena, lo último que escuchó o que no comparte. */
-private fun lineaDe(a: Amigo, ahora: Long): String {
-    val s = a.sonando
-    return when {
-        !a.compartir -> "No comparte lo que escucha"
-        s == null -> "Aún no ha escuchado nada"
-        s.vivo(ahora) -> "${s.pista.titulo} · ${s.pista.artista}"
-        s.pausa && ahora - s.en < 30 * 60_000 -> "En pausa: ${s.pista.titulo}"
-        else -> "${s.pista.titulo} · ${haceCuanto(s.en, ahora)}"
-    }
-}
-
-@Composable
-private fun FilaAmigo(a: Amigo, ahora: Long, alTocar: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = alTocar).padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AvatarAmigo(a.nombre, a.color, 48.dp, id = a.id, foto = a.foto)
-        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-            Text(a.nombre, style = cuerpo(16, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(lineaDe(a, ahora), style = cuerpo(13, A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        val s = a.sonando
-        if (a.compartir && s != null) PortadaPista(s.pista, Modifier.size(42.dp), lado = 128, forma = esquinas(10))
-        else Icon(Ic.Derecha, null, Modifier.size(18.dp), tint = A.Tenue)
-    }
-}
-
-/** Abajo: usar el perfil en otro aparato, cambiar el nombre y borrar el perfil. */
-@Composable
-private fun AjustesPerfil(miNombre: String, alcance: CoroutineScope) {
-    var codigo by remember { mutableStateOf<Pair<String, Long>?>(null) }
-    var renombrar by remember { mutableStateOf(false) }
-    var borrar by remember { mutableStateOf(false) }
-    var salir by remember { mutableStateOf(false) }
-    val perfil by Amigos.perfil.collectAsState()
-    Column(Modifier.padding(top = 30.dp).fillMaxWidth().vidrio(RoundedCornerShape(24.dp)).padding(6.dp)) {
-        FilaAccion(Ic.Aparatos, A.Verde, "Usar en otro aparato", "Tu móvil, tu PC y tu tablet con el mismo perfil") {
-            alcance.launch {
-                runCatching { Amigos.codigoAparato() }.onSuccess { codigo = it }.onFailure { Avisos.decir(it.message ?: "No se ha podido") }
-            }
-        }
-        val foto = rememberFotoPerfil()
-        FilaAccion(Ic.Camara, A.Azul, if (perfil?.foto != null) "Cambiar tu foto" else "Poner una foto", "La ven tus amigos y a quien le pidas amistad") { foto() }
-        FilaAccion(Ic.Pincel, A.Violeta, "Cambiar tu nombre", miNombre) { renombrar = true }
-        if ((perfil?.aparatos ?: 1) > 1) FilaAccion(Ic.Cerrar, A.Naranja, "Quitar ${Dispositivo.este}", "Tu perfil sigue en tus otros aparatos") { salir = true }
-        FilaAccion(Ic.Papelera, A.Rosa, "Borrar tu perfil", "Desapareces de la lista de tus amigos") { borrar = true }
-    }
-    codigo?.let { (c, caduca) ->
-        Dialog(onDismissRequest = { codigo = null }) {
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color(0xFF1E1E21)).padding(24.dp)) {
-                Text("Usar en otro aparato", style = titulo(22))
-                Text("En el otro: Tú › Amigos › «¿Ya lo tienes en otro aparato?» y pon este código.", style = cuerpo(15, A.Suave),
-                    modifier = Modifier.padding(top = 8.dp))
-                Text(c.chunked(4).joinToString(" "), style = titulo(40).copy(letterSpacing = 5.sp), modifier = Modifier.padding(top = 18.dp))
-                var queda by remember { mutableStateOf(caduca - System.currentTimeMillis()) }
-                LaunchedEffect(caduca) { while (queda > 0) { delay(1000); queda = caduca - System.currentTimeMillis() } }
-                Text(if (queda > 0) "Vale ${queda / 60_000}:${"%02d".format((queda / 1000) % 60)} más, una sola vez" else "Ha caducado: pide otro",
-                    style = cuerpo(13, A.Tenue), modifier = Modifier.padding(top = 6.dp, bottom = 20.dp))
-                BotonPastilla("Hecho", Ic.Hecho) { codigo = null }
-            }
-        }
-    }
-    if (renombrar) {
-        Dialog(onDismissRequest = { renombrar = false }) {
-            var nombre by remember { mutableStateOf(miNombre) }
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color(0xFF1E1E21)).padding(22.dp)) {
-                Text("Tu nombre", style = titulo(22), modifier = Modifier.padding(bottom = 14.dp))
-                Campo(nombre, { nombre = it }, "Tu nombre", "Guardar") {
-                    alcance.launch {
-                        runCatching { Amigos.cambiarNombre(nombre) }.onSuccess { renombrar = false }.onFailure { Avisos.decir(it.message ?: "No se ha podido") }
-                    }
-                }
-            }
-        }
-    }
-    if (salir) Confirmar(
-        "¿Quitar ${Dispositivo.este}?", "Tu perfil y tus amigos siguen en tus otros aparatos. Aquí ya no saldrán.", "Quitar",
-        { salir = false },
-    ) {
-        salir = false
-        alcance.launch { runCatching { Amigos.salir(false) }.onFailure { Avisos.decir(it.message ?: "No se ha podido") } }
-    }
-    if (borrar) Confirmar(
-        "¿Borrar tu perfil?", "Desapareces de la lista de todos tus amigos y se borra lo que compartías. No se puede deshacer.", "Borrar",
-        { borrar = false },
-    ) {
-        borrar = false
-        alcance.launch { runCatching { Amigos.salir(true) }.onFailure { Avisos.decir(it.message ?: "No se ha podido") } }
-    }
-}
-
-// ---------------------------------------------------------------- la página de un amigo
-
-@Composable
-fun AmigoPantalla(p: Pagina.Amigo, nav: Navegacion, estado: EstadoMusica) {
-    val lista by Amigos.lista.collectAsState()
-    val alcance = rememberCoroutineScope()
-    SeguirAmigos()
-    val a = lista.amigos.firstOrNull { it.id == p.id }
-    var quitar by remember { mutableStateOf(false) }
-    val ahora = lista.ahora()
-    LazyColumn(Modifier.fillMaxSize().anchoLectura(860.dp), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = RellenoAbajo)) {
-        item {
-            Column(Modifier.statusBarsPadding().padding(top = 12.dp)) {
-                BotonAtras(nav)
-                if (a != null) Row(Modifier.padding(top = 22.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AvatarAmigo(a.nombre, a.color, 92.dp, id = a.id, foto = a.foto)
-                    Column(Modifier.weight(1f).padding(start = 18.dp)) {
-                        Text("AMIGO", style = cuerpo(12, A.Suave, FontWeight.Bold), letterSpacing = 3.sp)
-                        Text(a.nombre, style = titulo(if (a.nombre.length <= 12) 40 else 30), maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text("Activo ${haceCuanto(a.visto, ahora)}", style = cuerpo(13, A.Tenue))
-                    }
-                }
-            }
-        }
-        if (a == null) {
-            item { Vacio("Ya no está en tus amigos") }
-            return@LazyColumn
-        }
-        val s = a.sonando
-        when {
-            !a.compartir -> item {
-                Column(Modifier.padding(top = 22.dp).fillMaxWidth().vidrio(RoundedCornerShape(24.dp)).padding(22.dp)) {
-                    Text("No comparte lo que escucha", style = titulo(20))
-                    Text("${a.nombre} lo tiene apagado. Si lo enciende, lo verás aquí.", style = cuerpo(14, A.Suave), modifier = Modifier.padding(top = 6.dp))
-                }
-            }
-            s != null -> item {
-                val vivo = s.vivo(ahora)
-                Row(
-                    Modifier.padding(top = 22.dp).fillMaxWidth().entrada().vidrio(RoundedCornerShape(26.dp)).padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PortadaPista(s.pista, Modifier.size(96.dp), lado = 320, forma = esquinas(18))
-                    Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (vivo) Ecualizador(Modifier.size(12.dp).padding(end = 2.dp), A.VerdeVivo)
-                            Text(
-                                if (vivo) "ESCUCHANDO AHORA" else if (s.pausa && ahora - s.en < 30 * 60_000) "EN PAUSA" else "LO ÚLTIMO · ${haceCuanto(s.en, ahora).uppercase()}",
-                                style = cuerpo(11, if (vivo) A.VerdeVivo else A.Suave, FontWeight.Bold), letterSpacing = 1.5.sp,
-                                modifier = Modifier.padding(start = if (vivo) 6.dp else 0.dp),
-                            )
-                        }
-                        Text(s.pista.titulo, style = titulo(22), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                        Text(s.pista.artista, style = cuerpo(14, A.Suave), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Box(Modifier.padding(top = 10.dp)) {
-                            BotonPastilla("Escuchar", Ic.Play) { escuchar(alcance, listOf(s.pista), 0, "Lo que escucha ${a.nombre}") }
-                        }
-                    }
-                }
-            }
-        }
-        val r = a.resumen
-        if (a.compartir && r != null) {
-            item {
-                Row(Modifier.padding(top = 12.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CifraAmigo(if (r.minutos >= 120) "${r.minutos / 60}" else "${r.minutos}", if (r.minutos >= 120) "horas en Apolus" else "minutos en Apolus", A.Rosa, Modifier.weight(1f))
-                    CifraAmigo("${r.distintas}", if (r.distintas == 1) "canción distinta" else "canciones distintas", A.Violeta, Modifier.weight(1f))
-                }
-            }
-            if (r.artistas.isNotEmpty()) {
-                item { TituloGrupo("A quién más escucha") }
-                item {
-                    val max = r.artistas.first().second.coerceAtLeast(1).toFloat()
-                    val canciones by Biblioteca.canciones.collectAsState()
-                    Column(Modifier.fillMaxWidth().vidrio(RoundedCornerShape(24.dp)).padding(vertical = 6.dp)) {
-                        r.artistas.take(5).forEachIndexed { i, (nombre, ms) ->
-                            Column(Modifier.fillMaxWidth().clickable { abrirArtista(nav, nombre, canciones.filter { it.artistaPrincipal == nombre }) }
-                                .padding(horizontal = 16.dp, vertical = 10.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${i + 1}", style = titulo(17, A.Tenue), modifier = Modifier.width(26.dp))
-                                    Text(nombre, style = cuerpo(16, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f))
-                                    Icon(Ic.Derecha, null, Modifier.size(16.dp), tint = A.Tenue)
-                                }
-                                Box(Modifier.padding(start = 26.dp, top = 6.dp).fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(A.Vidrio)) {
-                                    Box(Modifier.fillMaxWidth((ms / max).coerceIn(0.04f, 1f)).fillMaxHeight().clip(RoundedCornerShape(3.dp))
-                                        .background(if (i == 0) Color.White else Color.White.copy(alpha = 0.45f)))
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if (r.canciones.isNotEmpty()) {
-                item { TituloGrupo("Lo que más pone") }
-                itemsIndexed(r.canciones, key = { i, _ -> "c-$i" }) { i, c ->
-                    FilaPista(c, estado, numero = i + 1, derecha = "${c.veces} ${if (c.veces == 1) "vez" else "veces"}") {
-                        escuchar(alcance, r.canciones, i, "Lo que más pone ${a.nombre}")
-                    }
-                }
-            }
-            if (r.recientes.isNotEmpty()) {
-                item { TituloGrupo("Lo último que ha escuchado") }
-                itemsIndexed(r.recientes, key = { i, _ -> "r-$i" }) { i, c ->
-                    FilaPista(c, estado, derecha = haceCuanto(c.cuando, System.currentTimeMillis())) {
-                        escuchar(alcance, r.recientes, i, "Lo último de ${a.nombre}")
-                    }
-                }
-            }
-        }
-        item {
-            Text(
-                "Quitar de tus amigos", style = cuerpo(15, A.Rosa, FontWeight.SemiBold),
-                modifier = Modifier.padding(top = 30.dp).clip(CircleShape).clickable { quitar = true }.padding(horizontal = 14.dp, vertical = 10.dp),
-            )
-        }
-    }
-    if (quitar && a != null) Confirmar(
-        "¿Quitar a ${a.nombre}?", "Dejáis de ver lo que escucha el otro. Podéis volver a añadiros con el código.", "Quitar",
-        { quitar = false },
-    ) {
-        quitar = false
-        alcance.launch {
-            runCatching { Amigos.quitar(a.id) }.onSuccess { if (nav.pila.isNotEmpty()) nav.pila.removeAt(nav.pila.lastIndex) }
-                .onFailure { Avisos.decir(it.message ?: "No se ha podido") }
-        }
-    }
-}
-
-@Composable
-private fun CifraAmigo(valor: String, nombre: String, color: Color, modifier: Modifier = Modifier) {
-    Column(modifier.vidrio(RoundedCornerShape(22.dp)).padding(horizontal = 14.dp, vertical = 14.dp)) {
-        Box(Modifier.size(width = 18.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(color))
-        Text(valor, style = titulo(28), maxLines = 1, modifier = Modifier.padding(top = 10.dp))
-        Text(nombre, style = cuerpo(12, A.Suave), maxLines = 1, overflow = TextOverflow.Ellipsis)
-    }
-}
-
 /** Una canción de un amigo en una lista: su portada, título, artista y algo a la derecha (veces, cuándo). */
 @Composable
-private fun FilaPista(p: Pista, estado: EstadoMusica, numero: Int? = null, derecha: String = "", alTocar: () -> Unit) {
+internal fun FilaPista(p: Pista, estado: EstadoMusica, numero: Int? = null, derecha: String = "", modifier: Modifier = Modifier, alTocar: () -> Unit) {
     val local = remember(p.titulo, p.artista) { Amigos.local(p) }
     val suena = local != null && estado.cancion?.id == local.id
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = alTocar).padding(horizontal = 4.dp, vertical = 7.dp),
+        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = alTocar).padding(horizontal = 4.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (numero != null) Text("$numero", style = titulo(17, A.Tenue), modifier = Modifier.width(28.dp))
@@ -933,7 +1095,7 @@ fun FilaAmigosInicio(nav: Navegacion) {
         .sortedWith(compareByDescending<Amigo> { it.sonando!!.vivo(ahora) }.thenByDescending { it.sonando!!.en })
     if (activos.isEmpty()) return
     Column(Modifier.padding(top = 30.dp)) {
-        Encabezado("Lo que escuchan", "Tus amigos", Modifier.padding(bottom = 14.dp)) { nav.abrir(Pagina.Amigos) }
+        Encabezado("Lo que escuchan", "Tus amigos", Modifier.padding(bottom = 14.dp)) { nav.ir(Seccion.Tu) }
         LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             items(activos, key = { it.id }) { a ->
                 val s = a.sonando!!
@@ -958,22 +1120,32 @@ fun FilaAmigosInicio(nav: Navegacion) {
     }
 }
 
-/** Lo que dice la fila «Amigos» de «Tú». */
+/** Si alguien te quiere añadir: el punto rosa de «Tú» (en la barra, el riel, la barra lateral y tu foto de Inicio). */
 @Composable
-fun detalleAmigosTu(): Pair<String, Int> {
+fun hayPedidas(): Boolean {
+    if (!Amigos.disponible) return false
     val perfil by Amigos.perfil.collectAsState()
     val lista by Amigos.lista.collectAsState()
-    if (perfil == null) return "Mira lo que escuchan tus amigos" to 0
-    val ahora = lista.ahora()
-    val pedidas = lista.pedidas.size
-    val vivo = lista.amigos.firstOrNull { it.compartir && it.sonando?.vivo(ahora) == true }
-    val texto = when {
-        pedidas == 1 -> "${lista.pedidas.first().nombre} te quiere añadir"
-        pedidas > 1 -> "$pedidas solicitudes nuevas"
-        vivo != null -> "${vivo.nombre} escucha «${vivo.sonando!!.pista.titulo}»"
-        lista.amigos.isEmpty() -> "Tu código: ${perfil!!.codigo} · pásaselo a tus amigos"
-        lista.amigos.size == 1 -> "1 amigo"
-        else -> "${lista.amigos.size} amigos"
+    return perfil != null && lista.pedidas.isNotEmpty()
+}
+
+/** El punto rosa de las solicitudes, con un borde del color de lo de debajo para que se despegue. */
+@Composable
+fun PuntoAviso(modifier: Modifier = Modifier, tam: Dp = 10.dp) {
+    Box(modifier.size(tam).clip(CircleShape).background(A.Rosa).border(1.5.dp, Color(0xFF0B0B0D), CircleShape))
+}
+
+/** Arriba a la derecha de Inicio: tu foto (sin perfil, el muñequito), con el punto rosa si alguien te quiere añadir. */
+@Composable
+fun BotonTu(nav: Navegacion) {
+    val perfil by Amigos.perfil.collectAsState()
+    val p = perfil
+    val aviso = hayPedidas()
+    Box(Modifier.size(44.dp).pulsable(hundir = 0.9f, crecer = 1.05f) { nav.ir(Seccion.Tu) }) {
+        Box(Modifier.matchParentSize().clip(CircleShape).background(A.VidrioFuerte), contentAlignment = Alignment.Center) {
+            if (p != null) AvatarAmigo(p.nombre, p.color, 40.dp, id = p.id, foto = p.foto)
+            else Icon(Ic.Persona, "Tú", Modifier.size(20.dp), tint = A.Texto)
+        }
+        if (aviso) PuntoAviso(Modifier.align(Alignment.TopEnd), 12.dp)
     }
-    return texto to pedidas
 }

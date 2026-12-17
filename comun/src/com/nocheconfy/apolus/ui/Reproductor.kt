@@ -22,7 +22,9 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -56,6 +58,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -79,7 +82,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import com.nocheconfy.apolus.plataforma.pantalla
+import com.nocheconfy.apolus.plataforma.Dispositivo
+import com.nocheconfy.apolus.plataforma.conDel
+import com.nocheconfy.apolus.plataforma.conEl
 import com.nocheconfy.apolus.plataforma.LocalContexto
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
@@ -103,7 +110,10 @@ import com.nocheconfy.apolus.musica.Mando
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Lo que necesita cada estilo. [previa]: dibujado en pequeño en el selector de estilos. */
+/**
+ * Lo que necesita cada estilo. [previa]: dibujado en pequeño en el selector de estilos. [asoma]: en los paneles del
+ * móvil, lo que ocupa abajo el panel siguiente, que asoma (el estilo deja ese hueco libre en vez de su tarjeta de abajo).
+ */
 data class Sonando(
     val nav: Navegacion,
     val estado: EstadoMusica,
@@ -112,6 +122,7 @@ data class Sonando(
     val tinte: Color,
     val arrastre: Modifier = Modifier,
     val previa: Boolean = false,
+    val asoma: Dp = 0.dp,
 )
 
 val ESTILOS = listOf("portada" to "Portada", "vinilo" to "Vinilo", "poster" to "Póster", "mesilla" to "Mesilla")
@@ -133,40 +144,66 @@ fun ReproductorPantalla(nav: Navegacion, estado: EstadoMusica) {
         value = Letras.de(ctx, c)?.let { EstadoLetra.Lista(it) } ?: EstadoLetra.Ninguna
     }
     // la hoja: se arrastra hacia abajo para cerrarla
-    val bajada = remember { Animatable(0f) }
+    val hoja = remember { Movil(0f) }
     val alcance = rememberCoroutineScope()
     val alto = with(LocalDensity.current) { pantalla().alto.dp.toPx() }
+    val soltarHoja: (Float) -> Unit = { v ->
+        if (hoja.v > alto * 0.2f || v > 2200f) nav.reproductor = false
+        else hoja.ir(alcance, 0f, v, spring(dampingRatio = 0.85f, stiffness = 420f))
+    }
     val arrastre = if (!com.nocheconfy.apolus.datos.Op.arrastrarCerrar.v) Modifier else Modifier.draggable(
-        rememberDraggableState { d -> alcance.launch { bajada.snapTo((bajada.value + d).coerceAtLeast(0f)) } },
+        rememberDraggableState { d -> hoja.parar(); hoja.v = (hoja.v + d).coerceAtLeast(0f) },
         Orientation.Vertical,
-        onDragStopped = { v ->
-            if (bajada.value > alto * 0.2f || v > 2200f) nav.reproductor = false
-            else bajada.animateTo(0f, spring(dampingRatio = 0.85f, stiffness = 420f))
-        },
+        onDragStopped = { v -> soltarHoja(v) },
     )
-    LaunchedEffect(nav.reproductor) { if (nav.reproductor) bajada.snapTo(0f) }
-    val s = Sonando(nav, estado, c, letra, tinte, arrastre)
+    LaunchedEffect(nav.reproductor) {
+        if (nav.reproductor) { hoja.parar(); hoja.v = 0f } else nav.menu = false
+    }
+    // el móvil (o la tablet) de pie: con «arriba y abajo», tres paneles en bucle (portada, letra y cola, uno debajo de
+    // otro); con «a los lados», como siempre, pero la portada es un carrusel (portada, letra y cola). Si no, como siempre.
+    val p = pantalla()
+    val movilDePie = !reproductorAncho() && p.alto > p.ancho
+    val paneles = movilDePie && com.nocheconfy.apolus.datos.Op.cambioVista.v == "vertical"
+    nav.paneles = paneles
+    nav.movilDePie = movilDePie
+    val s = Sonando(nav, estado, c, letra, tinte, if (paneles) Modifier else arrastre)
 
     Box(
-        Modifier.fillMaxSize().graphicsLayer { translationY = bajada.value }
-            .clip(RoundedCornerShape(if (bajada.value > 1f) 28.dp else 0.dp)).background(Color(0xFF0C0C0E))
+        Modifier.fillMaxSize()
+            .graphicsLayer {
+                translationY = hoja.v
+                shape = RoundedCornerShape(if (hoja.v > 1f) 28.dp else 0.dp)
+                clip = true
+            }
+            .background(Color(0xFF0C0C0E))
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
     ) {
         Fondo(c, tinte)
-        // PC y tablet en horizontal: el escenario (pestañas, X, pantalla completa); el móvil, lo de siempre
-        if (reproductorAncho()) Escenario(s) else AnimatedContent(
-            // la letra y la cola son la misma pantalla (cambia solo el centro)
-            targetState = if (nav.vista == Vista.Cola) Vista.Letra else nav.vista,
-            transitionSpec = { (fadeIn(tween(260)) + slideInVertically(tween(320)) { it / 14 }) togetherWith fadeOut(tween(160)) },
-            label = "vista",
-        ) { v ->
-            when (v) {
-                Vista.Reproductor -> Estilo(s, Preferencias.estilo)
-                Vista.Letra, Vista.Cola -> VistaHoja(s)
-                Vista.Estilos -> EstilosPantalla(s)
+        when {
+            // PC y tablet en horizontal: el escenario (pestañas, X, pantalla completa)
+            reproductorAncho() -> Escenario(s)
+            paneles -> AnimatedContent(
+                nav.vista == Vista.Estilos,
+                transitionSpec = { (fadeIn(tween(260)) + slideInVertically(tween(320)) { it / 14 }) togetherWith fadeOut(tween(160)) },
+                label = "estilos",
+            ) { estilos ->
+                if (estilos) EstilosPantalla(s) else Paneles(s)
+            }
+            else -> AnimatedContent(
+                // la letra y la cola son la misma pantalla (cambia solo el centro)
+                targetState = if (nav.vista == Vista.Cola) Vista.Letra else nav.vista,
+                transitionSpec = { (fadeIn(tween(260)) + slideInVertically(tween(320)) { it / 14 }) togetherWith fadeOut(tween(160)) },
+                label = "vista",
+            ) { v ->
+                when (v) {
+                    Vista.Reproductor -> Estilo(s, Preferencias.estilo)
+                    Vista.Letra, Vista.Cola -> VistaHoja(s)
+                    Vista.Estilos -> EstilosPantalla(s)
+                }
             }
         }
-        if (nav.vista != Vista.Estilos && !reproductorAncho()) Asa(arrastre, Modifier.align(Alignment.TopCenter))
+        if (!paneles && nav.vista != Vista.Estilos && !reproductorAncho()) Asa(arrastre, Modifier.align(Alignment.TopCenter))
+        if (movilDePie) MenuReproductor(s)
     }
 }
 
@@ -236,17 +273,23 @@ fun desfaseDe(c: Cancion): Long {
 // ---------------------------------------------------------------- piezas de los estilos
 
 /** Un botón que se encoge un poco al pulsarlo (los mandos del reproductor). */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun Tecla(
     icono: ImageVector, nombre: String, alto: Dp, modifier: Modifier = Modifier, ancho: Dp = alto, iconoTam: Dp = alto,
-    fondo: Color = Color.Transparent, forma: Shape = CircleShape, color: Color = Color.White, alTocar: () -> Unit,
+    fondo: Color = Color.Transparent, forma: Shape = CircleShape, color: Color = Color.White,
+    alMantener: (() -> Unit)? = null, nombreMantener: String? = null, alTocar: () -> Unit,
 ) {
     val toque = remember { MutableInteractionSource() }
     val pulsada by toque.collectIsPressedAsState()
     val escala by animateFloatAsState(if (pulsada) 0.84f else 1f, spring(dampingRatio = 0.5f, stiffness = 900f), label = "tecla")
     Box(
         modifier.size(ancho, alto).graphicsLayer { scaleX = escala; scaleY = escala }.clip(forma).background(fondo)
-            .clickable(interactionSource = toque, indication = null, onClick = alTocar),
+            .then(
+                if (alMantener == null) Modifier.clickable(interactionSource = toque, indication = null, onClick = alTocar)
+                else Modifier.combinedClickable(interactionSource = toque, indication = null, onLongClickLabel = nombreMantener,
+                    onLongClick = alMantener, onClick = alTocar)
+            ),
         contentAlignment = Alignment.Center,
     ) {
         AnimatedContent(icono, transitionSpec = { (scaleIn(initialScale = 0.6f) + fadeIn()) togetherWith (scaleOut(targetScale = 0.6f) + fadeOut()) }, label = "icono") { i ->
@@ -324,14 +367,135 @@ fun MandosColumna(s: Sonando, modifier: Modifier = Modifier, ancho: Dp = 66.dp, 
     }
 }
 
+/**
+ * El corazón: tocándolo, a tus favoritas (rosa). En las de internet dice además si está guardada en el aparato: verde
+ * (lo que antes decía la marca verde de arriba, que ocupaba un botón entero). Manteniéndolo pulsado se guarda, o se
+ * quita si ya lo estaba; mientras se baja, un anillo alrededor que se va llenando.
+ */
 @Composable
 fun BotonCorazon(c: Cancion, modifier: Modifier = Modifier, alto: Dp = 44.dp, ancho: Dp = alto, forma: Shape = CircleShape,
                  fondo: Color = Color.White.copy(alpha = 0.16f)) {
     val favs by Favoritas.datos.collectAsState()
     val si = c.id in favs
-    Tecla(if (si) Ic.Corazon else Ic.CorazonLinea, if (si) "Quitar de favoritas" else "Añadir a favoritas", alto, modifier,
-        ancho = ancho, iconoTam = 21.dp, fondo = fondo, forma = forma, color = if (si) A.Rosa else Color.White) { Favoritas.alternar(c.id) }
+    val ctx = LocalContexto.current
+    val alcance = rememberCoroutineScope()
+    val vibrar = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val progreso by com.nocheconfy.apolus.datos.Descargas.progreso.collectAsState()
+    val guardadas by com.nocheconfy.apolus.datos.EnRed.guardadas.collectAsState()
+    val deRed = c.red != null && com.nocheconfy.apolus.red.Red.disponible
+    val guardada = if (deRed) guardadas.firstOrNull { it.id == c.id } else null
+    val bajando = if (deRed) progreso[c.id] else null
+    var quitar by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val color by animateColorAsState(
+        when { guardada != null -> A.VerdeVivo; si -> A.Rosa; else -> Color.White }, tween(220), label = "corazon",
+    )
+    val enEl = Dispositivo.conEl
+    val nombre = (if (si) "Quitar de favoritas" else "Añadir a favoritas") + if (guardada != null) " (guardada en $enEl)" else ""
+    Box(modifier.size(ancho, alto), contentAlignment = Alignment.Center) {
+        Tecla(
+            if (si) Ic.Corazon else Ic.CorazonLinea, nombre, alto, ancho = ancho, iconoTam = 21.dp, fondo = fondo, forma = forma, color = color,
+            alMantener = if (!deRed) null else ({
+                vibrar.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                when {
+                    guardada != null -> quitar = true
+                    bajando != null -> Avisos.decir("Ya se está guardando en $enEl")
+                    else -> {
+                        com.nocheconfy.apolus.datos.Descargas.guardar(ctx, c)
+                        Avisos.decir("Guardando «${c.titulo}» en $enEl…")
+                    }
+                }
+            }),
+            nombreMantener = if (guardada != null) "Quitar ${Dispositivo.conDel}" else "Guardar en $enEl",
+        ) {
+            Favoritas.alternar(c.id)
+            // las primeras veces, se cuenta que manteniéndolo se guarda (ya no hay botón de guardar arriba)
+            val pista = com.nocheconfy.apolus.datos.Op.pistaCorazon
+            if (!si && deRed && guardada == null && bajando == null && pista.v < 3f) {
+                pista.poner(pista.v + 1f)
+                Avisos.decir("A tus favoritas. Mantén pulsado el corazón para guardarla en $enEl")
+            }
+        }
+        if (bajando != null) {
+            androidx.compose.foundation.Canvas(Modifier.size(minOf(ancho, alto) - 4.dp)) {
+                val grosor = 2.4.dp.toPx()
+                val lado = androidx.compose.ui.geometry.Size(size.width - grosor, size.height - grosor)
+                val o = androidx.compose.ui.geometry.Offset(grosor / 2, grosor / 2)
+                drawArc(Color.White.copy(alpha = 0.16f), 0f, 360f, false, o, lado, style = androidx.compose.ui.graphics.drawscope.Stroke(grosor))
+                drawArc(A.VerdeVivo, -90f, 360f * bajando.coerceAtLeast(0.04f), false, o, lado,
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(grosor, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+            }
+        }
+    }
+    if (quitar && guardada != null) {
+        Confirmar(
+            "¿Quitarla ${Dispositivo.conDel}?",
+            "«${c.titulo}» deja de ocupar espacio y sale de tu Biblioteca. La puedes seguir escuchando por internet.",
+            "Quitar", { quitar = false },
+        ) {
+            quitar = false
+            alcance.launch { com.nocheconfy.apolus.datos.Descargas.borrar(ctx, guardada) }
+        }
+    }
 }
+
+/**
+ * «Sonando desde» y de dónde: si el nombre no cabe, se desliza poco a poco para leerlo entero (con los bordes
+ * difuminados), en vez de cortarse con «…».
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun SonandoDesde(desde: String, modifier: Modifier = Modifier, tam: Int = 14, centrado: Boolean = true) {
+    Column(modifier, horizontalAlignment = if (centrado) Alignment.CenterHorizontally else Alignment.Start) {
+        val en = sonandoEn()
+        Text(en ?: "Sonando desde", style = cuerpo(12, if (en != null) A.Verde else A.Suave, if (en != null) FontWeight.SemiBold else FontWeight.Normal),
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        TextoQueDesliza(desde.ifBlank { "Tu música" }, cuerpo(tam, A.Texto, FontWeight.SemiBold), centrado = centrado)
+    }
+}
+
+/** Un texto de una línea: entero si cabe; si no, deslizándose de lado a lado con los bordes difuminados. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun TextoQueDesliza(texto: String, estilo: androidx.compose.ui.text.TextStyle, modifier: Modifier = Modifier,
+                    centrado: Boolean = false, margen: Dp = 14.dp) {
+    BoxWithConstraints(modifier, contentAlignment = if (centrado) Alignment.Center else Alignment.CenterStart) {
+        val medidor = androidx.compose.ui.text.rememberTextMeasurer()
+        val ancho = remember(texto, estilo) { medidor.measure(texto, estilo, maxLines = 1, softWrap = false).size.width }
+        if (ancho <= constraints.maxWidth) {
+            Text(texto, style = estilo, maxLines = 1, softWrap = false)
+        } else {
+            Text(
+                texto, style = estilo, maxLines = 1, softWrap = false,
+                // el margen de los lados va dentro de lo que se desliza: quieto, el texto empieza donde ya no se difumina
+                // (alineado a la izquierda, el hueco del difuminado sale por fuera, para que empiece a ras del resto)
+                modifier = (if (centrado) Modifier.fillMaxWidth() else Modifier.salirPorLaIzquierda(margen)).fundidoLados(margen).basicMarquee(
+                    iterations = Int.MAX_VALUE, initialDelayMillis = 1400, repeatDelayMillis = 2200, velocity = 30.dp,
+                    spacing = androidx.compose.foundation.MarqueeSpacing(margen * 2),
+                ).padding(horizontal = margen),
+            )
+        }
+    }
+}
+
+/** Ocupa [m] más a la izquierda de su sitio (sin mover lo de al lado): para que un difuminado quede por fuera. */
+private fun Modifier.salirPorLaIzquierda(m: Dp) = this.layout { medible, limites ->
+    val extra = m.roundToPx()
+    val ancho = limites.maxWidth
+    val p = medible.measure(limites.copy(minWidth = ancho + extra, maxWidth = ancho + extra))
+    layout(ancho, p.height) { p.place(-extra, 0) }
+}
+
+/** Difumina los dos lados (lo que entra y sale al deslizarse un texto). */
+fun Modifier.fundidoLados(ancho: Dp = 16.dp) = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val f = (ancho.toPx() / size.width).coerceIn(0f, 0.3f)
+        drawRect(
+            Brush.horizontalGradient(0f to Color.Transparent, f to Color.Black, 1f - f to Color.Black, 1f to Color.Transparent),
+            blendMode = BlendMode.DstIn,
+        )
+    }
 
 /** El formato del archivo en un recuadro con borde (MP3 · 128 kbps). */
 @Composable
@@ -347,18 +511,23 @@ fun ChipFormato(c: Cancion, modifier: Modifier = Modifier) {
     ) { Text(c.formato + if (kbps > 0 && com.nocheconfy.apolus.datos.Op.kbps.v) " · $kbps kbps" else "", style = cuerpo(11, Color.White.copy(alpha = 0.85f), FontWeight.Medium), maxLines = 1) }
 }
 
-/** Título (con su formato al lado) y artista. */
+/**
+ * Título y, debajo, el artista con el formato al lado. El título tiene la línea entera (antes el formato le quitaba
+ * sitio y se cortaba enseguida) y, si aun así no cabe, se desliza.
+ */
 @Composable
 fun TituloYArtista(c: Cancion, modifier: Modifier = Modifier, tam: Int = 26) {
     Column(modifier) {
+        TextoQueDesliza(c.titulo, titulo(tam))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(c.titulo, style = titulo(tam), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+            // cada artista lleva a su página (cerrando el reproductor)
+            val nav = LocalNav.current
+            TextoArtistas(c.artista, cuerpo(tam - 9, A.Suave), Modifier.weight(1f, fill = false),
+                antes = { nav?.reproductor = false; PantallaCompleta.si = false })
             Spacer(Modifier.width(8.dp))
             ChipFormato(c)
+            EtiquetaIaReproductor(c, Modifier.padding(start = 6.dp))
         }
-        // cada artista lleva a su página (cerrando el reproductor)
-        val nav = LocalNav.current
-        TextoArtistas(c.artista, cuerpo(tam - 9, A.Suave), antes = { nav?.reproductor = false; PantallaCompleta.si = false })
     }
 }
 
@@ -479,18 +648,16 @@ fun Modifier.bordesSuaves(arriba: Float = 0.06f, abajo: Float = 0.86f) = this
 // ---------------------------------------------------------------- estilo Portada
 
 /**
- * Portada: la carátula como una tarjeta (cuadrada, con esquinas redondeadas, márgenes y un halo de su color debajo),
- * centrada en el espacio que queda; se encoge un poco al pausar y vuelve con un rebote al sonar. Arriba, de dónde suena
- * con Estilos y Cola a los lados; debajo, el título, la barra, los mandos y la línea de la letra.
- */
-/**
  * Una fila con botones a los lados y el centro centrado en todo el ancho (no en el hueco que queda), aunque a un lado
  * haya más botones que al otro. Si un texto largo no cabe centrado, se corre lo justo hacia el lado libre en vez de cortarse.
+ * Con [simetrico], el centro nunca se corre: tiene a cada lado el sitio del lado más ancho, y un texto largo se desliza
+ * dentro de ese hueco, siempre en mitad de la pantalla (la cabecera del reproductor).
  */
 @Composable
 internal fun FilaCentrada(
     modifier: Modifier = Modifier,
     hueco: Dp = 10.dp,
+    simetrico: Boolean = false,
     izquierda: @Composable RowScope.() -> Unit,
     derecha: @Composable RowScope.() -> Unit,
     centro: @Composable () -> Unit,
@@ -509,8 +676,10 @@ internal fun FilaCentrada(
         val ancho = limites.maxWidth
         val h = hueco.roundToPx()
         // todo el hueco entre los botones; luego, centrado en el ancho si cabe, y si no, corrido lo justo
-        val desde = izq.width + h
-        val hasta = ancho - der.width - h
+        // (simétrico: el mismo margen a los dos lados, el del lado más ancho, así que siempre cabe centrado)
+        val lado = maxOf(izq.width, der.width)
+        val desde = (if (simetrico) lado else izq.width) + h
+        val hasta = ancho - (if (simetrico) lado else der.width) - h
         val cen = medibles[2].measure(suelto.copy(maxWidth = (hasta - desde).coerceAtLeast(0)))
         val x = ((ancho - cen.width) / 2).coerceIn(desde, (hasta - cen.width).coerceAtLeast(desde))
         val alto = maxOf(izq.height, der.height, cen.height)
@@ -522,6 +691,12 @@ internal fun FilaCentrada(
     }
 }
 
+/**
+ * Portada: la carátula como una tarjeta (cuadrada, con esquinas redondeadas, márgenes y un halo de su color debajo),
+ * centrada en el espacio que queda; se encoge un poco al pausar y vuelve con un rebote al sonar, y tocándola salen sus
+ * opciones. Arriba, de dónde suena (en el móvil, con la X a un lado y los aparatos y «⋯» al otro); debajo, el título,
+ * la barra, los mandos y la línea de la letra. Con «a los lados», la carátula es un carrusel con la letra y la cola.
+ */
 @Composable
 private fun EstiloPortada(s: Sonando) {
     val pos by rememberPosicionFina(s.estado.sonando)
@@ -540,14 +715,7 @@ private fun EstiloPortada(s: Sonando) {
             Spacer(Modifier.width(48.dp))
             Column(Modifier.weight(0.54f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        val en = sonandoEn()
-                        Text(en ?: "Sonando desde", style = cuerpo(13, if (en != null) A.Verde else A.Suave, if (en != null) FontWeight.SemiBold else FontWeight.Normal))
-                        Text(s.estado.desde.ifBlank { "Tu música" }, style = cuerpo(15, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    BotonIcono(Ic.Estilos, "Estilos", tam = 40.dp, iconoTam = 18.dp, fondo = Color.White.copy(alpha = 0.1f)) { s.nav.vista = Vista.Estilos }
-                    Spacer(Modifier.width(8.dp))
-                    BotonGuardar(s.c, Modifier.padding(end = 8.dp), fondo = Color.White.copy(alpha = 0.1f))
+                    SonandoDesde(s.estado.desde, Modifier.weight(1f).padding(end = 12.dp), tam = 15, centrado = false)
                     BotonAparatos()
                     Spacer(Modifier.width(8.dp))
                     BotonIcono(Ic.Cola, "Cola", tam = 40.dp, iconoTam = 18.dp, fondo = Color.White.copy(alpha = 0.1f)) { s.nav.vista = Vista.Cola }
@@ -570,54 +738,79 @@ private fun EstiloPortada(s: Sonando) {
         }
         return
     }
-    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+    val paneles = s.asoma > 0.dp
+    // «a los lados»: el recuadro de la portada es un carrusel (portada, letra y cola)
+    val lados = s.nav.movilDePie && !s.nav.paneles && !s.previa
+    val carrusel = rememberCarrusel()
+    Column(Modifier.fillMaxSize().statusBarsPadding().then(if (paneles) Modifier else Modifier.navigationBarsPadding())) {
         Spacer(Modifier.height(30.dp))
-        // un botón a la izquierda y dos o tres a la derecha: «Sonando desde» va centrado en la pantalla, no en el hueco
-        FilaCentrada(
-            Modifier.fillMaxWidth().then(s.arrastre).padding(horizontal = 18.dp),
-            izquierda = {
-                BotonIcono(Ic.Estilos, "Estilos", tam = 40.dp, iconoTam = 18.dp, fondo = Color.White.copy(alpha = 0.1f)) { s.nav.vista = Vista.Estilos }
-            },
-            derecha = {
-                BotonGuardar(s.c, Modifier.padding(end = 8.dp), fondo = Color.White.copy(alpha = 0.1f))
-                BotonAparatos()
-                Spacer(Modifier.width(8.dp))
-                BotonIcono(Ic.Cola, "Cola", tam = 40.dp, iconoTam = 18.dp, fondo = Color.White.copy(alpha = 0.1f)) { s.nav.vista = Vista.Cola }
-            },
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                val en = sonandoEn()
-                Text(en ?: "Sonando desde", style = cuerpo(12, if (en != null) A.Verde else A.Suave, if (en != null) FontWeight.SemiBold else FontWeight.Normal),
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(s.estado.desde.ifBlank { "Tu música" }, style = cuerpo(14, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
+        CabeceraReproductor(s, Modifier.fillMaxWidth().then(s.arrastre).padding(horizontal = 18.dp))
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().then(s.arrastre), contentAlignment = Alignment.Center) {
-            val lado = minOf(maxWidth - 56.dp, maxHeight - 24.dp).coerceAtLeast(120.dp)
-            val forma = esquinas(26)
-            Portada(
-                s.c,
-                Modifier.size(lado).graphicsLayer { scaleX = escala; scaleY = escala }
-                    .shadow(34.dp, forma, ambientColor = s.tinte, spotColor = s.tinte),
-                lado = 720, forma = forma,
-            )
+            if (lados) CarruselPortada(s, carrusel, escala, maxWidth, maxHeight)
+            else PortadaConOpciones(s, minOf(maxWidth - 56.dp, maxHeight - 24.dp).coerceAtLeast(120.dp), escala)
         }
         Column(Modifier.padding(horizontal = 28.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TituloYArtista(s.c, Modifier.weight(1f))
                 Spacer(Modifier.width(10.dp))
                 BotonCorazon(s.c)
-                Spacer(Modifier.width(8.dp))
-                BotonIcono(Ic.Letra, "Letra", fondo = Color.White.copy(alpha = 0.16f)) { s.nav.vista = Vista.Letra }
+                // en el móvil de pie, la letra está en el carrusel o en el panel de abajo
+                if (!s.nav.movilDePie) {
+                    Spacer(Modifier.width(8.dp))
+                    BotonIcono(Ic.Letra, "Letra", fondo = Color.White.copy(alpha = 0.16f)) { s.nav.vista = Vista.Letra }
+                }
             }
             Spacer(Modifier.height(16.dp))
             BarraCancion(pos, s.estado.duracion)
             Spacer(Modifier.height(4.dp))
             MandosGrandes(s.estado, tam = 62.dp)
-            Spacer(Modifier.height(16.dp))
-            TarjetaAbajo(s, pos)
-            Spacer(Modifier.height(12.dp))
+            when {
+                paneles -> Spacer(Modifier.height(s.asoma + 18.dp))
+                lados -> {
+                    Spacer(Modifier.height(16.dp))
+                    TarjetaCarrusel(s, carrusel, pos)
+                    Spacer(Modifier.height(12.dp))
+                }
+                else -> {
+                    Spacer(Modifier.height(16.dp))
+                    TarjetaAbajo(s, pos)
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
         }
+    }
+}
+
+/**
+ * Arriba del reproductor de pie: en el móvil, la X para cerrarlo a un lado y los aparatos y «⋯» al otro (guardar, ir
+ * al artista, el estilo… están en el menú); si no, los aparatos a un lado y «⋯» al otro. «Sonando desde» queda justo
+ * en mitad de la pantalla (aunque a la derecha haya dos botones y a la izquierda uno), y si no cabe se desliza ahí.
+ */
+@Composable
+internal fun CabeceraReproductor(s: Sonando, modifier: Modifier = Modifier) {
+    FilaCentrada(
+        modifier,
+        simetrico = true,
+        izquierda = { if (s.nav.movilDePie) BotonCerrar(s) else BotonAparatos() },
+        derecha = {
+            if (s.nav.movilDePie) {
+                BotonAparatos()
+                Spacer(Modifier.width(8.dp))
+            }
+            BotonIcono(Ic.Mas, "Más opciones", tam = 40.dp, iconoTam = 18.dp, fondo = Color.White.copy(alpha = 0.1f)) { s.nav.menu = true }
+        },
+    ) {
+        SonandoDesde(s.estado.desde)
+    }
+}
+
+/** La X que cierra el reproductor (en los paneles de arriba abajo, deslizar hacia abajo ya no lo cierra: pasa de panel). */
+@Composable
+internal fun BotonCerrar(s: Sonando, modifier: Modifier = Modifier, fondo: Color = Color.White.copy(alpha = 0.1f)) {
+    BotonIcono(Ic.Cerrar, "Cerrar el reproductor", modifier, tam = 40.dp, iconoTam = 18.dp, fondo = fondo) {
+        if (s.previa) return@BotonIcono
+        s.nav.menu = false
+        s.nav.reproductor = false
     }
 }
 

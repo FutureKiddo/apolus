@@ -273,8 +273,10 @@ private fun MejorCancion(c: Cancion, suena: Boolean, alTocar: () -> Unit) {
         Portada(c, Modifier.size(84.dp), lado = 256, forma = esquinas(14))
         Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
             Text(c.titulo, style = titulo(24).copy(color = if (suena) A.Acento else A.Texto), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("Canción · ${c.artista}", style = cuerpo(13, A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 4.dp))
+            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                MarcasFila(c)
+                Text("Canción · ${c.artista}", style = cuerpo(13, A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         BotonPlay(false, 50.dp, alTocar = alTocar)
     }
@@ -381,10 +383,11 @@ fun PortadaUrl(url: String?, modifier: Modifier = Modifier, lado: Int = 640, for
 
 /**
  * Guardar en el móvil una canción de internet: la flecha; mientras baja, un círculo que se va llenando; guardada, la
- * marca verde (tocándola, se puede borrar del móvil). En las del móvil no sale nada.
+ * marca verde (tocándola, se puede borrar del móvil). En las del móvil no sale nada. [sinMarca]: guardada, no sale
+ * (junto al corazón, que ya se pone verde).
  */
 @Composable
-fun BotonGuardar(c: Cancion, modifier: Modifier = Modifier, tam: Dp = 40.dp, fondo: Color = Color.Transparent) {
+fun BotonGuardar(c: Cancion, modifier: Modifier = Modifier, tam: Dp = 40.dp, fondo: Color = Color.Transparent, sinMarca: Boolean = false) {
     if (c.red == null || !Red.disponible) return
     val ctx = LocalContexto.current
     val alcance = rememberCoroutineScope()
@@ -392,6 +395,7 @@ fun BotonGuardar(c: Cancion, modifier: Modifier = Modifier, tam: Dp = 40.dp, fon
     val guardadas by EnRed.guardadas.collectAsState()
     val guardada = guardadas.firstOrNull { it.id == c.id }
     val p = progreso[c.id]
+    if (sinMarca && guardada != null) return
     var borrar by remember { mutableStateOf(false) }
     Box(
         modifier.size(tam).clip(CircleShape).background(fondo).clickable {
@@ -616,6 +620,11 @@ fun ArtistaRedPantalla(p: Pagina.ArtistaDeRed, nav: Navegacion, estado: EstadoMu
     val fondo = LocalFondo.current
     val semilla = (a.url.ifBlank { a.nombre }).hashCode().toLong()
     val foto = perfil?.foto ?: a.foto
+    // si te gusta, se apunta su canal y su foto (para la Biblioteca)
+    LaunchedEffect(perfil) {
+        val p = perfil ?: return@LaunchedEffect
+        com.nocheconfy.apolus.datos.ArtistasFavoritos.actualizar(nombre, p.artista?.url ?: a.url, p.foto ?: a.foto)
+    }
     // «Color de portada»: la página se tiñe del color de su foto, y los botones también
     val tinteFoto by rememberTinteImagen(foto?.let { "url:$it" })
     val tinteLocal by rememberTinte(locales.firstOrNull())
@@ -654,9 +663,13 @@ fun ArtistaRedPantalla(p: Pagina.ArtistaDeRed, nav: Navegacion, estado: EstadoMu
                 )
                 if (datos.isNotEmpty()) Text(datos.joinToString(" · "), style = cuerpo(14, A.Suave), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val paraTocar = (populares + locales).distinctBy { com.nocheconfy.apolus.datos.Biblioteca.mismaCancion(it.titulo, it.artista) }
-                if (paraTocar.isNotEmpty()) Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    BotonPastilla("Reproducir", Ic.Play) { Mando.tocar(paraTocar, 0, nombre = nombre) }
-                    BotonIcono(Ic.Aleatorio, "Aleatorio", tam = 48.dp) { Mando.tocar(paraTocar, aleatorio = true, nombre = nombre) }
+                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (paraTocar.isNotEmpty()) {
+                        BotonPastilla("Reproducir", Ic.Play) { Mando.tocar(paraTocar, 0, nombre = nombre) }
+                        BotonIcono(Ic.Aleatorio, "Aleatorio", tam = 48.dp) { Mando.tocar(paraTocar, aleatorio = true, nombre = nombre) }
+                    }
+                    // te gusta: sale en tu Biblioteca (con su foto)
+                    BotonGustaArtista(nombre, perfil?.artista?.url ?: a.url, foto)
                 }
             }
         }

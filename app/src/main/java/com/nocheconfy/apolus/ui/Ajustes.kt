@@ -139,6 +139,7 @@ private val INDICE = listOf(
     Entrada("Sonido 3D", SubAjuste.Efectos), Entrada("Volumen extra", SubAjuste.Efectos),
     Entrada("Velocidad", SubAjuste.Velocidad), Entrada("Tono", SubAjuste.Velocidad), Entrada("Lento (slowed)", SubAjuste.Velocidad),
     Entrada("Fundido al pausar y seguir", SubAjuste.Transicion), Entrada("Salida de audio", SubAjuste.AudioLab),
+    Entrada("Mezclar una con la siguiente (crossfade)", SubAjuste.Transicion), Entrada("Respetar los discos", SubAjuste.Transicion),
     Entrada("Seguir sonando al cerrar la app", SubAjuste.Reproduccion), Entrada("Reanudar al conectar los auriculares", SubAjuste.Reproduccion),
     Entrada("Pausar al quitar el volumen", SubAjuste.Reproduccion), Entrada("Recordar la última canción", SubAjuste.Reproduccion),
     Entrada("Mantener el aleatorio", SubAjuste.Reproduccion), Entrada("Omitir silencios", SubAjuste.Reproduccion),
@@ -154,6 +155,7 @@ private val INDICE = listOf(
     Entrada("Icono de la app", SubAjuste.Personalizacion), Entrada("Bordes de portada", SubAjuste.Personalizacion),
     Entrada("Estilos del reproductor", SubAjuste.Personalizacion), Entrada("Etiqueta del disco", SubAjuste.Personalizacion),
     Entrada("Cristal esmerilado (desenfoque)", SubAjuste.Personalizacion), Entrada("Gestos: deslizar canciones", SubAjuste.Personalizacion),
+    Entrada("Marcas de descargada y en tu móvil", SubAjuste.Personalizacion), Entrada("Etiqueta IA (música hecha con inteligencia artificial)", SubAjuste.Personalizacion),
     Entrada("Calidad del audio de internet", SubAjuste.Comportamiento), Entrada("Canciones guardadas", SubAjuste.Almacenamiento),
     Entrada("Espacio que ocupa", SubAjuste.Almacenamiento), Entrada("Borrar letras guardadas", SubAjuste.Almacenamiento),
     Entrada("Copia de seguridad (exportar e importar)", SubAjuste.Almacenamiento),
@@ -339,7 +341,8 @@ private fun AudioLabPantalla(nav: Navegacion) {
                         alto = 110.dp, tamNombre = 26, dibujo = { dibujoOnda() },
                     ) { nav.a(SubAjuste.Velocidad) }
                     TarjetaLab(
-                        if (Op.fundido.v) "Fundido · ${segundos(Op.fundidoMs.v)}" else "Sin fundido", Op.fundido.v, "Transición",
+                        if (Op.cruce.v) "Mezcla · ${segundos(Op.cruceMs.v)}" else if (Op.fundido.v) "Fundido · ${segundos(Op.fundidoMs.v)}" else "Seguidas",
+                        Op.cruce.v || Op.fundido.v, "Transición",
                         alto = 110.dp, tamNombre = 26, dibujo = { dibujoFundido() },
                     ) { nav.a(SubAjuste.Transicion) }
                     TarjetaLab(salida, false, "Salida de audio", alto = 110.dp, tamNombre = 26, dibujo = { dibujoSalida() }) {
@@ -521,6 +524,23 @@ private fun VelocidadPantalla(nav: Navegacion) {
 @Composable
 private fun TransicionPantalla(nav: Navegacion) {
     PaginaAjuste(nav, "Transición") {
+        seccion("Entre canción y canción")
+        item {
+            Tarjeta {
+                FilaSi(Ic.Aleatorio, A.Violeta, "Mezclar una con la siguiente",
+                    "La que acaba baja mientras la siguiente sube, sin el silencio que suele haber al final y al principio", op = Op.cruce)
+                FilaDeslizador("Duración de la mezcla", segundos(Op.cruceMs.v), Op.cruceMs.v, 1000f, 10000f, "1 s", "10 s", paso = 500f,
+                    habilitado = Op.cruce.v) { Op.cruceMs.poner(it) }
+                FilaSi(Ic.Disco, A.Amarillo, "Respetar los discos",
+                    "Dos canciones seguidas de un mismo disco no se mezclan: van una detrás de otra, como en el disco",
+                    op = Op.cruceDiscos, habilitada = Op.cruce.v)
+            }
+        }
+        item {
+            Text(if (Op.cruce.v) "Cuando cambias tú de canción, la nueva empieza al momento." else "Sin mezcla, van seguidas, sin hueco añadido: como en el disco.",
+                style = cuerpo(13, A.Tenue), modifier = Modifier.padding(start = 6.dp, top = 12.dp))
+        }
+        seccion("Al pausar")
         item {
             Tarjeta {
                 FilaSi(Ic.Ondas, A.Turquesa, "Fundido al pausar y seguir", "La música baja poco a poco en vez de cortarse de golpe, y al seguir sube igual",
@@ -528,10 +548,6 @@ private fun TransicionPantalla(nav: Navegacion) {
                 FilaDeslizador("Duración del fundido", segundos(Op.fundidoMs.v), Op.fundidoMs.v, 100f, 1500f, "0,1 s", "1,5 s", paso = 50f,
                     habilitado = Op.fundido.v) { Op.fundidoMs.poner(it) }
             }
-        }
-        item {
-            Text("Entre canción y canción no hay silencio añadido: van seguidas, como en el disco.", style = cuerpo(13, A.Tenue),
-                modifier = Modifier.padding(start = 6.dp, top = 12.dp))
         }
     }
 }
@@ -562,7 +578,7 @@ private fun ReproduccionPantalla(nav: Navegacion) {
         seccion("Relacionado")
         item {
             Tarjeta {
-                FilaIr(Ic.Ondas, A.Turquesa, "Transición", valor = if (Op.fundido.v) "Fundido" else "Sin fundido") { nav.a(SubAjuste.Transicion) }
+                FilaIr(Ic.Ondas, A.Turquesa, "Transición", valor = if (Op.cruce.v) "Mezcla de ${segundos(Op.cruceMs.v)}" else "Seguidas") { nav.a(SubAjuste.Transicion) }
                 FilaIr(Ic.Laboratorio, A.Rosa, "Audio Lab") { nav.a(SubAjuste.AudioLab) }
             }
         }
@@ -839,10 +855,27 @@ private fun PersonalizacionPantalla(nav: Navegacion) {
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Bloque).padding(vertical = 10.dp)) {
                 Text("Reproductor", style = titulo(24), modifier = Modifier.padding(start = 20.dp, top = 10.dp))
                 Text("Cómo responde a tus gestos", style = cuerpo(13, A.Suave), modifier = Modifier.padding(start = 20.dp, bottom = 6.dp))
-                FilaSi(Ic.Abajo, A.Azul, "Cerrar deslizando hacia abajo", "Desde arriba o desde la portada", op = Op.arrastrarCerrar)
+                // cómo se pasa de la portada a la letra y la cola (también se cambia desde «⋯» en el reproductor)
+                val vertical = Op.cambioVista.v == "vertical"
+                Text("Portada, letra y cola", style = cuerpo(16, A.Texto, FontWeight.SemiBold), modifier = Modifier.padding(start = 20.dp, top = 8.dp))
+                Text(
+                    if (vertical) "Tres paneles en bucle: deslizas arriba y abajo para pasar de uno a otro, y se cierra con la X"
+                    else "Deslizas la portada a los lados y solo cambia ese recuadro: portada, letra y cola",
+                    style = cuerpo(13, A.Suave), modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp),
+                )
+                Segmentado(listOf("A los lados", "Arriba y abajo"), if (vertical) 1 else 0, Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)) {
+                    Op.cambioVista.poner(if (it == 1) "vertical" else "lados")
+                }
+                FilaSi(
+                    Ic.Abajo, A.Azul, "Cerrar deslizando hacia abajo",
+                    if (vertical) "Con «arriba y abajo», hacia abajo pasa de panel: se cierra con la X" else "Desde arriba o desde la portada",
+                    op = Op.arrastrarCerrar,
+                )
                 FilaSi(Ic.Arriba, A.Violeta, "Abrir deslizando el mini reproductor", "Hacia arriba", op = Op.miniArriba)
             }
         }
+        // las marcas de las listas (descargada / en el móvil) y la etiqueta «IA»
+        item { AjustesMarcas() }
     }
 }
 
@@ -1166,6 +1199,7 @@ private fun AcercaDePantalla(nav: Navegacion) {
             Tarjeta {
                 FilaInfo(Ic.Nota, A.Turquesa, "Tu música", "Lee los archivos de música del móvil; no sube nada a ningún sitio")
                 FilaInfo(Ic.Letra, A.Violeta, "Letras", "LyricsPlus (palabra a palabra) y LRCLIB, gratis y sin cuenta")
+                FilaInfo(Ic.Chispa, A.Violeta, "Música hecha con IA", "La etiqueta de YouTube y la lista abierta de spotify-ai-blocker (CennoxX, licencia MIT)")
                 FilaInfo(Ic.Escudo, A.VerdeVivo, "Sin anuncios ni cuentas", "Lo escuchado se queda en este móvil")
             }
         }

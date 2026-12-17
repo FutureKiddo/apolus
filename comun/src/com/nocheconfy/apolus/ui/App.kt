@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -79,8 +80,12 @@ sealed interface Pagina {
     data object Ondas : Pagina
     /** el Laboratorio de sonido (ecualizador, escenario, 8D…) */
     data object Sonido : Pagina
-    /** traer tus listas y lo que has escuchado en Spotify */
+    /** «Tu Spotify»: lo que has escuchado allí y tus listas de allí (de tus datos de Spotify) */
     data object Spotify : Pagina
+    /** «Traer una lista»: por su enlace (Spotify, YouTube Music, YouTube), viéndola entrar (la lista se traga las canciones) */
+    data object Importar : Pagina
+    /** «Desde capturas»: una lista de Amazon Music (o de cualquier app), leída de tus capturas */
+    data object Capturas : Pagina
     data object Ajustes : Pagina
     data class Ajuste(val sub: SubAjuste) : Pagina
     /** un álbum de YouTube Music (versión personal) */
@@ -89,10 +94,16 @@ sealed interface Pagina {
     data class CanalDeRed(val url: String, val nombre: String) : Pagina
     /** La página de un artista (foto, populares, álbumes, vídeos y lo tuyo), en la versión personal. */
     data class ArtistaDeRed(val artista: com.nocheconfy.apolus.red.ArtistaRed) : Pagina
-    /** tu código, añadir amigos, solicitudes y lo que escucha cada uno */
-    data object Amigos : Pagina
-    /** un amigo: lo que suena, a quién más escucha, lo que más pone */
+    /** tu perfil: tu foto, tu nombre, tu color, tu código de amigo y tus aparatos (los amigos están en «Tú») */
+    data object EditarPerfil : Pagina
+    /** un amigo: lo que suena, sus listas, lo que más escucha */
     data class Amigo(val id: String) : Pagina
+    /** una lista o un disco de un amigo ([de]: su nombre) */
+    data class ListaDeAmigo(
+        val de: String, val lista: com.nocheconfy.apolus.amigos.ListaAmigo? = null, val disco: com.nocheconfy.apolus.amigos.DiscoAmigo? = null,
+    ) : Pagina
+    /** todas las listas de un amigo */
+    data class ListasDeAmigo(val id: String) : Pagina
 }
 
 class Navegacion {
@@ -102,6 +113,12 @@ class Navegacion {
     var vista by mutableStateOf(Vista.Reproductor)
     /** El panel «Personalizar» de la letra, abierto. */
     var personalizar by mutableStateOf(false)
+    /** El menú «⋯» del reproductor del móvil, abierto. */
+    var menu by mutableStateOf(false)
+    /** El reproductor va en paneles (el móvil de pie, con «arriba y abajo»): portada, letra y cola, uno debajo de otro. */
+    var paneles = false
+    /** El reproductor está en el móvil (o la tablet) de pie: arriba, X para cerrar y «⋯» para el menú. */
+    var movilDePie = false
     /** En el PC: el panel «Sonando» de la derecha. */
     // en el PC, abierto; en la tablet, cerrado hasta que lo abras (el contenido se queda más ancho)
     var panelSonando by mutableStateOf(!Tactil.si)
@@ -161,6 +178,15 @@ object Preferencias {
 val RellenoAbajo: androidx.compose.ui.unit.Dp
     @Composable get() = LocalRellenoAbajo.current
 
+/**
+ * Para soltar el buscador desde fuera: en Android, al irte a otra app (si se quedaba con el foco, al volver salía el
+ * teclado encima de todo).
+ */
+object SoltarFoco {
+    var accion: (() -> Unit)? = null
+    fun ahora() { accion?.invoke() }
+}
+
 /** La app, con un solo reloj para las auras (ver [RelojAura]). */
 @Composable
 fun App(nav: Navegacion) = RelojAura {
@@ -171,11 +197,18 @@ fun App(nav: Navegacion) = RelojAura {
 private fun AppDentro(nav: Navegacion) {
     val haze = rememberHazeState()
     val estado by Mando.estado.collectAsState()
-    // una lista compartida desde Spotify (móvil): a su página, que la trae sola
-    LaunchedEffect(SpotifyEntrante.enlace) {
-        if (SpotifyEntrante.enlace != null && nav.pila.lastOrNull() != Pagina.Spotify) {
+    // el teclado no se queda: ni al abrir el reproductor ni al volver de otra app
+    val foco = androidx.compose.ui.platform.LocalFocusManager.current
+    androidx.compose.runtime.DisposableEffect(foco) {
+        SoltarFoco.accion = { foco.clearFocus(force = true) }
+        onDispose { SoltarFoco.accion = null }
+    }
+    LaunchedEffect(nav.reproductor) { if (nav.reproductor) foco.clearFocus(force = true) }
+    // una lista compartida desde otra app (móvil) o pegada en Buscar: a «Traer una lista», que la trae sola
+    LaunchedEffect(EnlaceEntrante.enlace) {
+        if (EnlaceEntrante.enlace != null && nav.pila.lastOrNull() != Pagina.Importar) {
             nav.reproductor = false
-            nav.abrir(Pagina.Spotify)
+            nav.abrir(Pagina.Importar)
         }
     }
 
@@ -198,17 +231,19 @@ private fun AppDentro(nav: Navegacion) {
         com.nocheconfy.apolus.datos.AspectoListas.completarSpotify(todas)
     }
 
-    // desde un aviso de Amigos (te piden amistad, te han aceptado): a Amigos
+    // desde un aviso de Amigos (te piden amistad, te han aceptado): a «Tú», donde están tus amigos
     LaunchedEffect(AmigosEntrante.abrir) {
         if (AmigosEntrante.abrir) {
             AmigosEntrante.abrir = false
             nav.reproductor = false
-            if (nav.pila.lastOrNull() != Pagina.Amigos) nav.abrir(Pagina.Amigos)
+            nav.ir(Seccion.Tu)
         }
     }
 
     Atras(enabled = nav.reproductor || nav.pila.isNotEmpty() || nav.seccion != Seccion.Inicio) {
         when {
+            // en los paneles, atrás sube de uno en uno: de la cola a la letra, y de la letra a la portada
+            nav.reproductor && nav.paneles && nav.vista == Vista.Cola -> nav.vista = Vista.Letra
             nav.reproductor && nav.vista != Vista.Reproductor -> nav.vista = Vista.Reproductor
             nav.reproductor -> nav.reproductor = false
             nav.pila.isNotEmpty() -> nav.pila.removeAt(nav.pila.lastIndex)
@@ -313,6 +348,7 @@ private fun BarraSecciones(nav: Navegacion, haze: HazeState) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        val pedidas = hayPedidas()
         for (s in Seccion.entries) {
             val activa = nav.seccion == s
             val peso by animateFloatAsState(if (activa) 1.8f else 1f, spring(dampingRatio = 0.8f, stiffness = 500f), label = "peso")
@@ -322,7 +358,11 @@ private fun BarraSecciones(nav: Navegacion, haze: HazeState) {
                     .clickable { if (activa) nav.pila.clear() else nav.ir(s) },
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(iconoDe(s), s.nombre, Modifier.size(if (activa) 20.dp else 22.dp), tint = if (activa) A.SobreAcento else A.Texto)
+                Box {
+                    Icon(iconoDe(s), s.nombre, Modifier.size(if (activa) 20.dp else 22.dp), tint = if (activa) A.SobreAcento else A.Texto)
+                    // alguien te quiere añadir (tus amigos están en «Tú»)
+                    if (s == Seccion.Tu && pedidas && !activa) PuntoAviso(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-3).dp), 9.dp)
+                }
                 AnimatedVisibility(activa) {
                     Row {
                         Box(Modifier.width(8.dp))
@@ -358,8 +398,12 @@ fun Contenido(nav: Navegacion, estado: EstadoMusica) {
             is Pagina.AlbumDeRed -> AlbumRedPantalla(d, nav, estado)
             is Pagina.CanalDeRed -> CanalRedPantalla(d, nav, estado)
             is Pagina.ArtistaDeRed -> ArtistaRedPantalla(d, nav, estado)
-            Pagina.Amigos -> AmigosPantalla(nav)
+            Pagina.EditarPerfil -> EditarPerfilPantalla(nav)
+            Pagina.Importar -> ImportarPantalla(nav)
+            Pagina.Capturas -> CapturasPantalla(nav)
             is Pagina.Amigo -> AmigoPantalla(d, nav, estado)
+            is Pagina.ListaDeAmigo -> ListaAmigoPantalla(d, nav, estado)
+            is Pagina.ListasDeAmigo -> ListasAmigoPantalla(d, nav)
             Pagina.Ondas -> OndasPantalla(nav)
             Pagina.Sonido -> SonidoPantalla(nav)
             Pagina.Spotify -> SpotifyPantalla(nav)
@@ -395,6 +439,7 @@ private fun BarraTablet(nav: Navegacion, estado: EstadoMusica, haze: HazeState, 
             Tecla(Ic.Avanzar, "Siguiente", 44.dp, iconoTam = 26.dp) { Mando.siguiente() }
             Box(Modifier.padding(horizontal = 12.dp).size(1.dp, 34.dp).background(Color.White.copy(alpha = 0.14f)))
         }
+        val pedidas = hayPedidas()
         for (sec in Seccion.entries) {
             val activa = nav.seccion == sec
             Box(
@@ -402,7 +447,10 @@ private fun BarraTablet(nav: Navegacion, estado: EstadoMusica, haze: HazeState, 
                     .background(if (activa) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                     .clickable { if (activa) nav.pila.clear() else nav.ir(sec) },
                 contentAlignment = Alignment.Center,
-            ) { Icon(iconoDe(sec), sec.nombre, Modifier.size(24.dp), tint = if (activa) A.Acento else A.Texto) }
+            ) {
+                Icon(iconoDe(sec), sec.nombre, Modifier.size(24.dp), tint = if (activa) A.Acento else A.Texto)
+                if (sec == Seccion.Tu && pedidas && !activa) PuntoAviso(Modifier.align(Alignment.Center).offset(x = 11.dp, y = (-11).dp), 9.dp)
+            }
         }
         if (c != null) {
             Box(Modifier.padding(horizontal = 12.dp).size(1.dp, 34.dp).background(Color.White.copy(alpha = 0.14f)))

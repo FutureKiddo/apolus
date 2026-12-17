@@ -65,10 +65,13 @@ class MainActivity : ComponentActivity() {
         Escuchas.cargar(this)
         com.nocheconfy.apolus.datos.Sincronias.cargar(this)
         com.nocheconfy.apolus.datos.Favoritas.cargar(this)
+        com.nocheconfy.apolus.datos.ArtistasFavoritos.cargar(this)
         com.nocheconfy.apolus.datos.EnRed.cargar(this)
         Preferencias.cargar(this)
         com.nocheconfy.apolus.datos.AspectoListas.cargar(this)
         com.nocheconfy.apolus.sonido.Laboratorio.cargar(this)
+        // lo que necesita la primera canción de internet, ya pedido (en segundo plano): así suena antes
+        com.nocheconfy.apolus.red.Red.calentar()
         Mando.conectar(this)
         com.nocheconfy.apolus.enlace.Enlace.iniciar(this)
         com.nocheconfy.apolus.amigos.Amigos.iniciar(applicationContext)
@@ -98,8 +101,9 @@ class MainActivity : ComponentActivity() {
         }
         if (i?.action != android.content.Intent.ACTION_SEND) return
         val texto = i.getStringExtra(android.content.Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() } ?: return
-        if (texto.contains("spotify", ignoreCase = true)) com.nocheconfy.apolus.ui.SpotifyEntrante.enlace = texto
-        else com.nocheconfy.apolus.ui.Avisos.decir("Apolus solo sabe traer listas y álbumes de Spotify")
+        // una lista de Spotify, YouTube Music o YouTube (y de Amazon Music y las demás: «Traer una lista» explica lo de las capturas)
+        if (com.nocheconfy.apolus.datos.Traer.servicio(texto) != null) com.nocheconfy.apolus.ui.EnlaceEntrante.enlace = texto
+        else com.nocheconfy.apolus.ui.Avisos.decir("Apolus trae listas de Spotify, YouTube Music y YouTube (y de las demás apps, desde capturas)")
         // que al girar la pantalla no se traiga otra vez
         i.action = null
     }
@@ -112,6 +116,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         Mando.conectar(this)
+    }
+
+    override fun onStop() {
+        // al irte a otra app, el buscador suelta el foco: si no, al volver Android saca el teclado otra vez
+        com.nocheconfy.apolus.ui.SoltarFoco.ahora()
+        super.onStop()
     }
 }
 

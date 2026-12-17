@@ -5,13 +5,17 @@
 -- pasas a tus amigos), lo que suena ahora y un resumen de lo que más escucha.
 -- Varios aparatos de la misma persona (móvil, PC, tablet) comparten perfil:
 -- uno da un código de 8 letras (10 minutos, un solo uso) y el otro lo pone.
+-- Si el que lo pone ya tenía su propio perfil y era su último aparato, ese
+-- perfil se junta con el del código: sus amigos y solicitudes pasan con él.
 --
 -- Amistades: A pone el código de B → solicitud; B la acepta (o pone el de A)
 -- → amigos. Cualquiera de los dos la puede quitar.
 --
 -- Nadie lee ni escribe en las tablas directamente: solo con las funciones de
 -- abajo, que miran quién es cada uno. Un amigo solo ve tu nombre, tu color y,
--- si tienes «Compartir lo que escucho» encendido, lo que suena y tu resumen.
+-- si tienes «Compartir lo que escucho» encendido, lo que suena, tu resumen y
+-- tu estante (tus listas, los discos y artistas que más escuchas), que va
+-- aparte porque es grande y solo se pide al abrir tu perfil.
 --
 -- Se puede volver a ejecutar entero.
 
@@ -53,6 +57,8 @@ create table if not exists public.apolus_amistades (
   check (de <> para)
 );
 create index if not exists apolus_amistades_para on public.apolus_amistades (para);
+-- cuándo se aceptó (para «Amigos desde…»); las de antes no lo tienen: vale «creada»
+alter table public.apolus_amistades add column if not exists aceptada_en timestamptz;
 
 -- para usar el mismo perfil en otro aparato
 create table if not exists public.apolus_codigos (
@@ -76,6 +82,19 @@ create table if not exists public.apolus_fotos (
   perfil uuid primary key references public.apolus_perfiles (id) on delete cascade,
   datos text not null check (char_length(datos) <= 120000),
   cambiada timestamptz not null default now()
+);
+
+-- Tu estante: lo que enseñas en tu perfil, aparte de lo de cada lista de amigos (es grande y solo
+-- se pide al abrir tu perfil). Solo con «Compartir lo que escucho» encendido.
+-- {listas: [{n, k, d?, i?, m?, s: [{t, a, r?, p?}]}],                 tus listas y sus canciones
+--  canciones: [{t, a, r?, p?, v}],                                  las que más pones
+--  discos: [{t, a, p?, v, ms, s: [{t, a, r?}]}],                     los discos que más escuchas
+--  artistas: [{n, ms, p?}],                                         y tus artistas
+--  coleccion: {canciones, discos, artistas}}                        lo que tienes
+create table if not exists public.apolus_estantes (
+  perfil uuid primary key references public.apolus_perfiles (id) on delete cascade,
+  datos jsonb not null,
+  cambiado timestamptz not null default now()
 );
 
 -- ---------------------------------------------------------------- ayudas (no se llaman desde fuera)
@@ -172,6 +191,10 @@ begin
     resumen = case when coalesce(apolus_cambiar.compartir, x.compartir) then x.resumen end,
     visto = now()
   where x.id = pid;
+  -- ni tu estante
+  if apolus_cambiar.compartir = false then
+    delete from public.apolus_estantes x where x.perfil = pid;
+  end if;
   return public.apolus_yo();
 end $$;
 
@@ -193,7 +216,41 @@ begin
   return jsonb_build_object('codigo', c, 'caduca', floor(extract(epoch from hasta) * 1000));
 end $$;
 
+-- De quién es un código de aparato, sin gastarlo: para preguntar antes de unir este aparato a ese perfil.
+-- {ok, error?, id, nombre, color, foto, datos (la foto, para verla), aparatos, mismo (ya es el tuyo)}, sin dar
+-- error (los intentos fallidos se quedan apuntados, como al unirse).
+create or replace function public.apolus_ver_codigo(codigo text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  yo uuid := (select auth.uid());
+  c text := public.apolus_normal(codigo);
+  p public.apolus_perfiles;
+begin
+  if yo is null then raise exception 'Sin sesión'; end if;
+  if public.apolus_demasiados(yo, 10) then
+    return jsonb_build_object('ok', false, 'error', 'Demasiados intentos. Espera un rato y vuelve a probar.');
+  end if;
+  select x.* into p from public.apolus_perfiles x join public.apolus_codigos k on k.perfil = x.id
+  where k.codigo = c and k.caduca > now();
+  if not found then
+    insert into public.apolus_fallos (usuario) values (yo);
+    return jsonb_build_object('ok', false, 'error', 'Ese código no vale o ya ha caducado.');
+  end if;
+  return jsonb_build_object(
+    'ok', true, 'id', p.id, 'nombre', p.nombre, 'color', p.color, 'foto', p.foto,
+    'datos', (select f.datos from public.apolus_fotos f where f.perfil = p.id),
+    'aparatos', (select count(*) from public.apolus_aparatos a where a.perfil = p.id),
+    'mismo', p.id is not distinct from public.apolus_mi_perfil()
+  );
+end $$;
+
 -- Este aparato pasa a usar el perfil de otro aparato tuyo (con el código de 8 letras).
+-- Si ya tenía su propio perfil:
+--  · y ese perfil está también en otros aparatos, se queda con ellos (este solo se va);
+--  · si era su último aparato, ese perfil se junta con el nuevo: sus amigos y sus solicitudes pasan al
+--    nuevo (si alguien está en los dos, una sola amistad: aceptada si lo estaba en alguno o si cada uno
+--    había pedido al otro; la que hubiera entre los dos perfiles, fuera) y, si el nuevo no tiene foto,
+--    también la suya. Luego se borra.
 -- Devuelve {ok, error} sin dar error, para que los intentos fallidos se queden apuntados.
 create or replace function public.apolus_unir_aparato(codigo text, aparato text default '') returns jsonb
 language plpgsql security definer set search_path = '' as $$
@@ -202,6 +259,9 @@ declare
   c text := public.apolus_normal(codigo);
   destino uuid;
   antes uuid := public.apolus_mi_perfil();
+  m public.apolus_amistades;
+  n public.apolus_amistades;
+  otro uuid;
 begin
   if yo is null then raise exception 'Sin sesión'; end if;
   if public.apolus_demasiados(yo, 10) then
@@ -212,11 +272,33 @@ begin
     insert into public.apolus_fallos (usuario) values (yo);
     return jsonb_build_object('ok', false, 'error', 'Ese código no vale o ya ha caducado.');
   end if;
-  if antes is not null and antes <> destino then
-    -- el perfil que tenía este aparato: si es solo suyo y sin amigos, se borra; si no, no se toca
-    if exists (select 1 from public.apolus_aparatos a where a.perfil = antes and a.usuario <> yo)
-       or exists (select 1 from public.apolus_amistades m where m.de = antes or m.para = antes) then
-      return jsonb_build_object('ok', false, 'error', 'Este aparato ya tiene su propio perfil con amigos. Bórralo antes.');
+  if antes is not null and antes <> destino
+     and not exists (select 1 from public.apolus_aparatos a where a.perfil = antes and a.usuario <> yo) then
+    -- era el último aparato de su perfil: ese perfil se junta con el nuevo
+    for m in select * from public.apolus_amistades x where x.de = antes or x.para = antes loop
+      otro := case when m.de = antes then m.para else m.de end;
+      delete from public.apolus_amistades x where x.de = m.de and x.para = m.para;
+      -- los dos perfiles eran amigos entre ellos (los dos son tuyos)
+      continue when otro = destino;
+      select * into n from public.apolus_amistades x
+      where (x.de = destino and x.para = otro) or (x.de = otro and x.para = destino);
+      if found then
+        if not n.aceptada and (m.aceptada or (m.de = antes) <> (n.de = destino)) then
+          update public.apolus_amistades x set aceptada = true,
+            aceptada_en = case when m.aceptada then coalesce(m.aceptada_en, m.creada) else now() end
+          where x.de = n.de and x.para = n.para;
+        end if;
+      else
+        insert into public.apolus_amistades (de, para, aceptada, creada, aceptada_en)
+        values (case when m.de = antes then destino else m.de end, case when m.para = antes then destino else m.para end,
+                m.aceptada, m.creada, m.aceptada_en);
+      end if;
+    end loop;
+    if not exists (select 1 from public.apolus_fotos f where f.perfil = destino) then
+      update public.apolus_fotos f set perfil = destino where f.perfil = antes;
+      if found then
+        update public.apolus_perfiles x set foto = (select y.foto from public.apolus_perfiles y where y.id = antes) where x.id = destino;
+      end if;
     end if;
     delete from public.apolus_perfiles x where x.id = antes;
   end if;
@@ -315,7 +397,7 @@ begin
   if found then
     if m.aceptada then return jsonb_build_object('ok', true, 'estado', 'amigos', 'nombre', otro.nombre); end if;
     if m.de = otro.id then
-      update public.apolus_amistades x set aceptada = true where x.de = otro.id and x.para = pid;
+      update public.apolus_amistades x set aceptada = true, aceptada_en = now() where x.de = otro.id and x.para = pid;
       return jsonb_build_object('ok', true, 'estado', 'amigos', 'nombre', otro.nombre);
     end if;
     return jsonb_build_object('ok', true, 'estado', 'pedida', 'nombre', otro.nombre);
@@ -335,7 +417,8 @@ declare
 begin
   if pid is null then raise exception 'Este aparato no tiene perfil'; end if;
   if aceptar then
-    update public.apolus_amistades x set aceptada = true where x.de = otro and x.para = pid;
+    update public.apolus_amistades x set aceptada = true, aceptada_en = coalesce(x.aceptada_en, now())
+    where x.de = otro and x.para = pid;
   else
     delete from public.apolus_amistades x where x.de = otro and x.para = pid and not x.aceptada;
   end if;
@@ -432,6 +515,60 @@ begin
   return r;
 end $$;
 
+-- ---------------------------------------------------------------- tu estante y el perfil de un amigo
+
+-- Publica tu estante (ver la tabla). Sin compartir (o con null) se borra.
+create or replace function public.apolus_estante(datos jsonb) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  p public.apolus_perfiles;
+begin
+  select * into p from public.apolus_perfiles x where x.id = public.apolus_mi_perfil();
+  if not found then return; end if;
+  if datos is not null and (jsonb_typeof(datos) <> 'object' or length(datos::text) > 500000) then
+    raise exception 'El estante no tiene buena forma';
+  end if;
+  if datos is null or not p.compartir then
+    delete from public.apolus_estantes x where x.perfil = p.id;
+    return;
+  end if;
+  insert into public.apolus_estantes as x (perfil, datos, cambiado) values (p.id, datos, now())
+    on conflict (perfil) do update set datos = excluded.datos, cambiado = excluded.cambiado;
+end $$;
+
+-- El perfil de alguien: el tuyo o el de un amigo (si no, null). Su nombre, su color, su foto, cuándo
+-- estuvo activo y desde cuándo sois amigos; si comparte, también lo que suena, su resumen y su estante.
+create or replace function public.apolus_perfil(otro uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  pid uuid := public.apolus_mi_perfil();
+  desde timestamptz;
+  p public.apolus_perfiles;
+  e public.apolus_estantes;
+begin
+  if pid is null then raise exception 'Este aparato no tiene perfil'; end if;
+  if otro <> pid then
+    select coalesce(m.aceptada_en, m.creada) into desde from public.apolus_amistades m
+    where m.aceptada and ((m.de = pid and m.para = otro) or (m.de = otro and m.para = pid));
+    if not found then return null; end if;
+  end if;
+  select * into p from public.apolus_perfiles x where x.id = otro;
+  if not found then return null; end if;
+  select * into e from public.apolus_estantes x where x.perfil = otro;
+  return jsonb_build_object(
+    'ahora', floor(extract(epoch from now()) * 1000),
+    'id', p.id, 'nombre', p.nombre, 'color', p.color, 'compartir', p.compartir, 'foto', p.foto,
+    'visto', floor(extract(epoch from p.visto) * 1000),
+    'desde', floor(extract(epoch from desde) * 1000)
+  ) || case when p.compartir then jsonb_build_object(
+    'sonando', p.sonando,
+    'sonando_en', floor(extract(epoch from p.sonando_en) * 1000),
+    'resumen', p.resumen,
+    'estante', e.datos,
+    'estante_en', floor(extract(epoch from e.cambiado) * 1000))
+  else '{}'::jsonb end;
+end $$;
+
 -- ---------------------------------------------------------------- permisos
 
 revoke execute on function public.apolus_mi_perfil() from public, anon, authenticated;
@@ -443,6 +580,7 @@ revoke execute on function public.apolus_yo() from public, anon;
 revoke execute on function public.apolus_crear(text, text) from public, anon;
 revoke execute on function public.apolus_cambiar(text, boolean, int) from public, anon;
 revoke execute on function public.apolus_codigo_aparato() from public, anon;
+revoke execute on function public.apolus_ver_codigo(text) from public, anon;
 revoke execute on function public.apolus_unir_aparato(text, text) from public, anon;
 revoke execute on function public.apolus_salir(boolean) from public, anon;
 revoke execute on function public.apolus_sonando(jsonb) from public, anon;
@@ -453,10 +591,13 @@ revoke execute on function public.apolus_quitar(uuid) from public, anon;
 revoke execute on function public.apolus_amigos(boolean) from public, anon;
 revoke execute on function public.apolus_poner_foto(text) from public, anon;
 revoke execute on function public.apolus_foto(uuid) from public, anon;
+revoke execute on function public.apolus_estante(jsonb) from public, anon;
+revoke execute on function public.apolus_perfil(uuid) from public, anon;
 grant execute on function public.apolus_yo() to authenticated;
 grant execute on function public.apolus_crear(text, text) to authenticated;
 grant execute on function public.apolus_cambiar(text, boolean, int) to authenticated;
 grant execute on function public.apolus_codigo_aparato() to authenticated;
+grant execute on function public.apolus_ver_codigo(text) to authenticated;
 grant execute on function public.apolus_unir_aparato(text, text) to authenticated;
 grant execute on function public.apolus_salir(boolean) to authenticated;
 grant execute on function public.apolus_sonando(jsonb) to authenticated;
@@ -467,6 +608,8 @@ grant execute on function public.apolus_quitar(uuid) to authenticated;
 grant execute on function public.apolus_amigos(boolean) to authenticated;
 grant execute on function public.apolus_poner_foto(text) to authenticated;
 grant execute on function public.apolus_foto(uuid) to authenticated;
+grant execute on function public.apolus_estante(jsonb) to authenticated;
+grant execute on function public.apolus_perfil(uuid) to authenticated;
 
 -- Las tablas, cerradas: todo pasa por las funciones de arriba.
 alter table public.apolus_perfiles enable row level security;
@@ -475,12 +618,14 @@ alter table public.apolus_amistades enable row level security;
 alter table public.apolus_codigos enable row level security;
 alter table public.apolus_fallos enable row level security;
 alter table public.apolus_fotos enable row level security;
+alter table public.apolus_estantes enable row level security;
 revoke all on public.apolus_perfiles from anon, authenticated;
 revoke all on public.apolus_aparatos from anon, authenticated;
 revoke all on public.apolus_amistades from anon, authenticated;
 revoke all on public.apolus_codigos from anon, authenticated;
 revoke all on public.apolus_fallos from anon, authenticated;
 revoke all on public.apolus_fotos from anon, authenticated;
+revoke all on public.apolus_estantes from anon, authenticated;
 
 -- Limpieza: los fallos de hace más de un día y los códigos caducados (se llama sola al pedir códigos).
 delete from public.apolus_fallos where en < now() - interval '1 day';

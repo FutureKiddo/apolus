@@ -23,6 +23,9 @@ object EnRed {
     private val conocidas = LinkedHashMap<Long, Cancion>(256, 0.75f, true)
     private val _guardadas = MutableStateFlow<List<Cancion>>(emptyList())
     val guardadas: StateFlow<List<Cancion>> = _guardadas.asStateFlow()
+    /** Los números de las guardadas, para la marca verde de las listas (mirar en un conjunto es más rápido). */
+    private val _ids = MutableStateFlow<Set<Long>>(emptySet())
+    val ids: StateFlow<Set<Long>> = _ids.asStateFlow()
     private var archivo: File? = null
     private val escritor = Executors.newSingleThreadExecutor()
 
@@ -41,6 +44,8 @@ object EnRed {
         if (archivo != null) return
         val f = File(ctx.filesDir, "red.json")
         archivo = f
+        // lo que se sabe de las canciones hechas con IA (por detrás: no retrasa nada)
+        Ia.cargar(ctx)
         if (!f.exists()) return
         runCatching {
             val a = JSONArray(f.readText())
@@ -88,7 +93,9 @@ object EnRed {
 
     @Synchronized
     private fun publicar() {
-        _guardadas.value = conocidas.values.filter { it.archivo != null }.sortedByDescending { it.anadida }
+        val lista = conocidas.values.filter { it.archivo != null }.sortedByDescending { it.anadida }
+        _guardadas.value = lista
+        _ids.value = lista.mapTo(HashSet(lista.size * 2)) { it.id }
     }
 
     private fun recortar() {
