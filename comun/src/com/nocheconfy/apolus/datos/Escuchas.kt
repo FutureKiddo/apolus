@@ -329,6 +329,18 @@ object Escuchas {
 
     @Volatile private var porCancionDe: Triple<Map<Long, Escucha>, List<Cancion>, List<Pair<Cancion, Escucha>>>? = null
 
+    /**
+     * Tus artistas de más a menos escuchado (lo que llevas oído de cada uno), con la canción que más pones de cada uno
+     * (para su foto). «Milo J» y «MILO J» son el mismo: se juntan, con el nombre con el que más lo escuchas.
+     */
+    fun porArtista(l: List<Pair<Cancion, Escucha>>): List<Triple<String, Long, Cancion>> =
+        l.filter { it.first.artistaPrincipal.isNotBlank() }.groupBy { Biblioteca.normal(it.first.artistaPrincipal) }.values
+            .map { g ->
+                val nombre = g.groupBy { it.first.artistaPrincipal }.maxBy { (_, x) -> x.sumOf { it.second.ms } }.key
+                Triple(nombre, g.sumOf { it.second.ms }, g.maxBy { it.second.veces }.first)
+            }
+            .filter { it.second > 0 }.sortedByDescending { it.second }
+
     private fun agrupar(m: Map<Long, Escucha>): List<Pair<Cancion, Escucha>> {
         val grupos = LinkedHashMap<String, MutableList<Pair<Cancion, Escucha>>>()
         for ((id, e) in m) {

@@ -48,6 +48,11 @@ data class Cancion(
 
     /** El primer artista («LATIN MAFIA, Omar Apollo» → «LATIN MAFIA»). */
     val artistaPrincipal: String get() = Biblioteca.principal(artista)
+
+    /** Si [otra] va justo detrás de esta en su disco: entonces no se mezclan, suenan seguidas, como en el disco. */
+    fun seguidaEnDisco(otra: Cancion): Boolean =
+        album.isNotBlank() && album.equals(otra.album, ignoreCase = true) && pista > 0 && otra.pista == pista + 1 &&
+            (albumId == otra.albumId || artista.equals(otra.artista, ignoreCase = true))
 }
 
 data class Album(val id: Long, val titulo: String, val artista: String, val canciones: List<Cancion>)

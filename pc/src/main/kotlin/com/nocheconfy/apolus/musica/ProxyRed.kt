@@ -9,6 +9,10 @@
 // porque al cortarse a medias este servidor no cerraba la conexión con ffmpeg y ffmpeg esperaba para siempre. Ahora
 // un trozo que falla se vuelve a pedir (con otra dirección si YouTube la rechaza), y si no hay manera se CIERRA la
 // conexión (lanzando el error): ffmpeg se entera y vuelve a pedir desde donde iba.
+//
+// Si pasado el primer trozo YouTube niega el resto también con una dirección nueva (da el primer mega, ~1 min, y lo
+// demás 403), no hay arreglo: se apunta el corte, se avisa, y a lo que ffmpeg vuelva a pedir desde ahí se le contesta
+// que no hay más (416). Así suena lo que llegó y se pasa a la siguiente, en vez de quedarse parada esperando.
 package com.nocheconfy.apolus.musica
 
 import com.nocheconfy.apolus.datos.EnRed
@@ -32,6 +36,25 @@ object ProxyRed {
     private var servidor: HttpServer? = null
     private val bajadas = Executors.newCachedThreadPool { r -> Thread(r, "Apolus-trozo").apply { isDaemon = true } }
     private val vuelta = AtomicInteger()
+
+    /** YouTube no deja pasar del byte [desde] (ver la cabecera). */
+    private class Corte(val desde: Long) : IOException("YouTube no deja pasar del byte $desde")
+
+    /** Los cortes de los últimos minutos: id → (desde qué byte, cuándo). */
+    private val cortes = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()
+
+    private fun cortadaDesde(video: String): Long? = cortes[video]?.let { (desde, cuando) ->
+        if (System.currentTimeMillis() - cuando < 10 * 60_000L) desde else { cortes.remove(video); null }
+    }
+
+    private fun apuntarCorte(video: String, desde: Long) {
+        if (cortes.put(video, desde to System.currentTimeMillis()) != null) return
+        apuntar(video, "YouTube corta desde el byte $desde")
+        val titulo = EnRed.conocida(EnRed.idDe(video))?.titulo ?: "esta canción"
+        javax.swing.SwingUtilities.invokeLater {
+            com.nocheconfy.apolus.ui.Avisos.decir("YouTube ha cortado «$titulo» al primer minuto: ahora no deja escucharla entera")
+        }
+    }
 
     private val puerto: Int
         @Synchronized get() = (servidor ?: HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 16).also { s ->
@@ -75,7 +98,15 @@ object ProxyRed {
                 return
             }
             val total = a.tam
-            val (desde, hasta) = rango(x.requestHeaders.getFirst("Range"), total)
+            val (desde, pedido) = rango(x.requestHeaders.getFirst("Range"), total)
+            // cortada: lo de antes del corte, sí (al volver atrás); desde el corte, «no hay más»
+            val corte = cortadaDesde(video)
+            if (corte != null && desde >= corte) {
+                x.responseHeaders.add("Content-Range", "bytes */$total")
+                x.sendResponseHeaders(416, -1)
+                return
+            }
+            val hasta = if (corte != null) minOf(pedido, corte - 1) else pedido
             x.responseHeaders.add("Accept-Ranges", "bytes")
             x.responseHeaders.add("Content-Type", a.mime)
             if (total <= 0) {
@@ -127,7 +158,7 @@ object ProxyRed {
                 // YouTube no da más: se corta la conexión con ffmpeg (lanzando el error, el servidor la cierra; con
                 // x.close() a medias se quedaba abierta y ffmpeg esperando para siempre) y ffmpeg vuelve a pedir
                 cortar = true
-                apuntar(video, "se corta: ${e.message}")
+                if (e is Corte) apuntarCorte(video, e.desde) else apuntar(video, "se corta: ${e.message}")
                 throw e
             }
         } finally {
@@ -142,7 +173,9 @@ object ProxyRed {
      */
     private fun trozo(video: String, total: Long, desde: Long, hasta: Long): ByteArray {
         var ultimo: Exception? = null
+        var negados = 0
         for (intento in 0 until 5) {
+            if (desde > 0 && negados >= 2) throw Corte(desde)
             if (intento > 0) Thread.sleep(longArrayOf(0, 300, 800, 1600, 3000)[intento])
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             try {
@@ -155,6 +188,7 @@ object ProxyRed {
                 throw e
             } catch (e: Exception) {
                 ultimo = e
+                if (e.message == "HTTP 403" || e.message == "HTTP 410") negados++
                 apuntar(video, "trozo $desde-$hasta, intento ${intento + 1}: ${e.message}")
             }
         }

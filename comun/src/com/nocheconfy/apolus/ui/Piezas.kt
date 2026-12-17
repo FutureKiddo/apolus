@@ -108,7 +108,8 @@ fun BotonPastilla(texto: String, icono: ImageVector? = null, blanco: Boolean = t
     Row(
         modifier.height(48.dp).pulsable(hundir = 0.95f, crecer = 1.03f, alTocar = alTocar).clip(RoundedCornerShape(24.dp))
             .background(if (blanco) A.Acento else A.VidrioFuerte).padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        // centrado: si se estira (a lo ancho, o repartido con otro), lo de dentro sigue en medio
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
         if (icono != null) Icon(icono, null, Modifier.size(19.dp), tint = if (blanco) A.SobreAcento else A.Texto)
         Text(texto, style = cuerpo(16, if (blanco) A.SobreAcento else A.Texto, FontWeight.SemiBold))
@@ -265,9 +266,13 @@ fun FilaCancion(c: Cancion, sonando: Boolean, modifier: Modifier = Modifier, num
             }
             Column(Modifier.weight(if (ancha) 1.3f else 1f).padding(horizontal = 12.dp)) {
                 Text(c.titulo, style = cuerpo(16, if (sonando) A.Acento else A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                // en la tabla del PC, cada artista lleva a su página
-                if (ancha) TextoArtistas(c.artista, cuerpo(13, A.Tenue))
-                else Text("${c.artista} · ${tiempo(c.duracion)}", style = cuerpo(13, A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // delante: descargada / en tu disco, y la etiqueta «IA» si lo parece
+                    MarcasFila(c)
+                    // en la tabla del PC, cada artista lleva a su página
+                    if (ancha) TextoArtistas(c.artista, cuerpo(13, A.Tenue))
+                    else Text("${c.artista} · ${tiempo(c.duracion)}", style = cuerpo(13, A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
             if (ancha) {
                 if (!LocalSinAlbum.current) Text(c.album, style = cuerpo(14, A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis,

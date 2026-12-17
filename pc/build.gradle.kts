@@ -49,7 +49,7 @@ compose.desktop {
                 "java.logging", "java.naming", "jdk.crypto.ec", "java.sql")
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Apolus"
-            packageVersion = "0.17.0"
+            packageVersion = "0.23.0"
             vendor = "Noche Confy"
             windows {
                 iconFile.set(project.file("icono.ico"))

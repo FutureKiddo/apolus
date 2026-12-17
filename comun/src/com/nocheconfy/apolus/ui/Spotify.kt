@@ -70,11 +70,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 
-/** Un enlace de Spotify que llega de fuera (compartido desde la app de Spotify en el móvil): la página lo trae sola. */
-object SpotifyEntrante {
-    var enlace by mutableStateOf<String?>(null)
-}
-
 private val ES = Locale("es", "ES")
 private fun miles(n: Number) = "%,d".format(ES, n.toLong())
 private fun anioDe(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).year
@@ -88,7 +83,6 @@ fun SpotifyPantalla(nav: Navegacion) {
     val listas by Spotify.listas.collectAsState()
     val megusta by Spotify.megusta.collectAsState()
     val tarea by Spotify.tarea.collectAsState()
-    var enlace by remember { mutableStateOf("") }
     var quitar by remember { mutableStateOf(false) }
     var cuenta by remember { mutableStateOf(Op.spotifyCuenta.v) }
 
@@ -96,15 +90,6 @@ fun SpotifyPantalla(nav: Navegacion) {
     val alHacer: (Mezclas.Mezcla?, String) -> Unit = { m, dicho ->
         Avisos.decir(dicho)
         ambito.launch { if (m != null && nav.pila.lastOrNull() == Pagina.Spotify) abrirMezcla(nav, m) }
-    }
-    fun traer(e: String) {
-        if (e.isBlank()) return
-        Spotify.traerEnlace(ctx, e.trim(), alHacer)
-        enlace = ""
-    }
-    // compartida desde la app de Spotify: se trae sola
-    LaunchedEffect(SpotifyEntrante.enlace) {
-        SpotifyEntrante.enlace?.let { e -> SpotifyEntrante.enlace = null; traer(e) }
     }
     val elegir = rememberElegirArchivos { archivos -> Spotify.importar(ctx, archivos) { Avisos.decir(it) } }
     val web = LocalUriHandler.current
@@ -118,39 +103,9 @@ fun SpotifyPantalla(nav: Navegacion) {
                 )
             }
 
-            // ── una lista por su enlace ──
-            seccion("Una lista o un álbum", "En Spotify: Compartir › Copiar enlace, y pégalo aquí")
-            item {
-                Tarjeta(Modifier.entrada()) {
-                    if (Red.disponible) {
-                        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Row(
-                                Modifier.weight(1f).height(50.dp).clip(RoundedCornerShape(25.dp)).background(BloqueClaro).padding(start = 18.dp, end = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Box(Modifier.weight(1f)) {
-                                    if (enlace.isEmpty()) Text("open.spotify.com/playlist/…", style = cuerpo(15, A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    BasicTextField(
-                                        enlace, { enlace = it }, Modifier.fillMaxWidth(), singleLine = true,
-                                        textStyle = cuerpo(15, A.Texto), cursorBrush = SolidColor(A.Texto),
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
-                                        keyboardActions = KeyboardActions(onGo = { traer(enlace) }),
-                                    )
-                                }
-                                if (enlace.isEmpty()) Text("Pegar", style = cuerpo(14, A.Texto, FontWeight.SemiBold),
-                                    modifier = Modifier.clip(CircleShape).pulsable(hundir = 0.92f) { textoCopiado(ctx)?.let { enlace = it.trim() } }
-                                        .background(A.VidrioFuerte).padding(horizontal = 14.dp, vertical = 8.dp))
-                                else BotonIcono(Ic.Cerrar, "Borrar", tam = 34.dp, iconoTam = 14.dp) { enlace = "" }
-                            }
-                        }
-                        Row(Modifier.padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Lee hasta 100 canciones de cada lista y busca cada una en tu música y en YouTube Music.",
-                                style = cuerpo(13, A.Tenue), modifier = Modifier.weight(1f).padding(end = 12.dp))
-                            BotonPastilla("Traer", Ic.Importar, modifier = Modifier.alpha(if (enlace.isBlank()) 0.45f else 1f)) { traer(enlace) }
-                        }
-                    } else FilaInfo(Ic.Globo, A.Tenue, "En tu versión personal", "Traer una lista por su enlace busca sus canciones en YouTube Music")
-                }
-            }
+            // ── una lista por su enlace: en «Importar», donde se ve entrar ──
+            seccion("Una lista o un álbum", "De Spotify, YouTube Music, Amazon Music…")
+            item { TarjetaImportar(Modifier.entrada()) { nav.abrir(Pagina.Importar) } }
 
             // ── lo que has escuchado ──
             val h = historial
@@ -278,10 +233,10 @@ private fun Pasos(alAbrir: () -> Unit, alElegir: () -> Unit) {
 }
 
 @Composable
-private fun Paso(n: Int, titulo: String, detalle: String, derecha: @Composable () -> Unit = {}) {
+internal fun Paso(n: Int, titulo: String, detalle: String, color: Color = A.VerdeVivo, derecha: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.Top) {
-        Box(Modifier.size(30.dp).clip(CircleShape).background(A.VerdeVivo.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
-            Text("$n", style = titulo(15, A.VerdeVivo))
+        Box(Modifier.size(30.dp).clip(CircleShape).background(color.copy(alpha = 0.2f)), contentAlignment = Alignment.Center) {
+            Text("$n", style = titulo(15, color))
         }
         Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {
             Text(titulo, style = cuerpo(16, A.Texto, FontWeight.SemiBold))

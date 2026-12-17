@@ -20,8 +20,8 @@ android {
         applicationId = "com.nocheconfy.apolus"
         minSdk = 29
         targetSdk = 36
-        versionCode = 26
-        versionName = "0.17.0"
+        versionCode = 35
+        versionName = "0.23.0"
     }
 
     // Dos versiones de la misma app:
@@ -108,6 +108,9 @@ dependencies {
     implementation("dev.chrisbanes.haze:haze-android:1.6.10")
     // mirar de vez en cuando (con Apolus cerrado) si alguien te ha pedido amistad, para avisarte
     implementation("androidx.work:work-runtime-ktx:2.11.2")
+    // «Traer listas › Desde capturas»: leer el texto de tus capturas en el móvil (ML Kit de Google Play, gratis y sin
+    // internet; el lector lo baja Google Play una vez, no va dentro de la app)
+    implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.2")
     // internet, solo en la versión personal: buscar y sacar el audio de YouTube Music (libre, GPL; no se publica)
     "personalImplementation"("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1")
 

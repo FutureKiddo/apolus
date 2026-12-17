@@ -173,8 +173,6 @@ fun EstiloPoster(s: Sonando) {
                             Text(s.c.artista, style = cuerpo(16, Color.White.copy(alpha = 0.7f), FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(s.c.titulo, style = titulo(30), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        BotonGuardar(s.c, Modifier.padding(end = 8.dp), fondo = Color.White.copy(alpha = 0.12f))
-                        BotonIcono(Ic.Estilos, "Estilos", tam = 40.dp, iconoTam = 18.dp, fondo = Color.White.copy(alpha = 0.12f)) { s.nav.vista = Vista.Estilos }
                     }
                 }
             }
@@ -184,7 +182,12 @@ fun EstiloPoster(s: Sonando) {
         val ancho = maxWidth
         val altoPortada = minOf(maxWidth, maxHeight * 0.56f)
         Portada(s.c, Modifier.fillMaxWidth().height(altoPortada).then(s.arrastre), lado = 720, forma = RectangleShape)
-        BotonIcono(Ic.Abajo, "Cerrar", Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 34.dp, end = 16.dp),
+        // en el móvil de pie: la X a un lado y «⋯» al otro, como en los demás; si no, la flecha para bajarlo
+        if (s.nav.movilDePie && !s.previa) {
+            BotonCerrar(s, Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top = 30.dp, start = 18.dp), fondo = Color(0x59000000))
+            BotonIcono(Ic.Mas, "Más opciones", Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 30.dp, end = 18.dp),
+                tam = 40.dp, iconoTam = 18.dp, fondo = Color(0x59000000)) { s.nav.menu = true }
+        } else BotonIcono(Ic.Abajo, "Cerrar", Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 34.dp, end = 16.dp),
             tam = 40.dp, iconoTam = 18.dp, fondo = Color(0x59000000)) { s.nav.reproductor = false }
         // el panel del color de la portada, con el corte curvo
         val panel = lerp(s.tinte, Color(0xFF2A2A2E), 0.55f)
@@ -192,7 +195,9 @@ fun EstiloPoster(s: Sonando) {
             Modifier.fillMaxSize().padding(top = (altoPortada - ancho * 0.3f).coerceAtLeast(0.dp)).clip(Curva)
                 .background(Brush.verticalGradient(listOf(panel, lerp(panel, Color.Black, 0.45f))))
         ) {
-            Column(Modifier.fillMaxSize().padding(top = ancho * 0.34f).navigationBarsPadding().padding(start = 26.dp, end = 18.dp, bottom = 18.dp)) {
+            // en los paneles del móvil, abajo asoma la letra
+            val pie = if (s.asoma > 0.dp) Modifier.padding(bottom = s.asoma - 6.dp) else Modifier.navigationBarsPadding()
+            Column(Modifier.fillMaxSize().padding(top = ancho * 0.34f).then(pie).padding(start = 26.dp, end = 18.dp, bottom = 18.dp)) {
                 Row(Modifier.weight(1f)) {
                     Box(Modifier.weight(1f).padding(end = 12.dp)) {
                         if (l != null) LineaViva(l, pos - desfase, Modifier.clickable { s.nav.vista = Vista.Letra }, tam = 34, maxLineas = 4)
@@ -206,8 +211,6 @@ fun EstiloPoster(s: Sonando) {
                         Text(s.c.artista, style = cuerpo(14, Color.White.copy(alpha = 0.7f), FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(s.c.titulo, style = titulo(22), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    BotonGuardar(s.c, Modifier.padding(end = 8.dp), fondo = Color.White.copy(alpha = 0.12f))
-                    BotonIcono(Ic.Estilos, "Estilos", tam = 40.dp, iconoTam = 18.dp, fondo = Color.White.copy(alpha = 0.12f)) { s.nav.vista = Vista.Estilos }
                 }
             }
         }
@@ -231,6 +234,12 @@ fun EstiloMesilla(s: Sonando) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f).then(s.arrastre)) {
             Portada(s.c, Modifier.fillMaxSize(), lado = 720, forma = RectangleShape)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black)))
+            // en el móvil de pie: la X a un lado y «⋯» al otro, como en los demás
+            if (s.nav.movilDePie && !s.previa) {
+                BotonCerrar(s, Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top = 30.dp, start = 18.dp), fondo = Color(0x59000000))
+                BotonIcono(Ic.Mas, "Más opciones", Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top = 30.dp, end = 18.dp),
+                    tam = 40.dp, iconoTam = 18.dp, fondo = Color(0x59000000)) { s.nav.menu = true }
+            }
             Column(Modifier.align(Alignment.BottomCenter).padding(horizontal = 22.dp).padding(bottom = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Portada(s.c, Modifier.size(50.dp), lado = 128, forma = esquinas(12))
@@ -239,8 +248,6 @@ fun EstiloMesilla(s: Sonando) {
                         Text(s.c.artista, style = cuerpo(14, A.Suave), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     BotonCorazon(s.c, fondo = Color.Transparent)
-                    BotonGuardar(s.c)
-                    BotonIcono(Ic.Estilos, "Estilos", tam = 40.dp, iconoTam = 18.dp, fondo = Color.Transparent) { s.nav.vista = Vista.Estilos }
                 }
                 BarraCancion(pos, s.estado.duracion)
                 MandosGrandes(s.estado, tam = 46.dp)
@@ -252,6 +259,7 @@ fun EstiloMesilla(s: Sonando) {
         Text(minutos, style = titulo(150).copy(lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified), textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))
         Spacer(Modifier.weight(1f))
-        Spacer(Modifier.navigationBarsPadding())
+        // en los paneles del móvil, abajo asoma la letra
+        Spacer(if (s.asoma > 0.dp) Modifier.height(s.asoma) else Modifier.navigationBarsPadding())
     }
 }

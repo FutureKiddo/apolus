@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -106,18 +107,24 @@ fun EstiloVinilo(s: Sonando) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val r = maxWidth * 0.7f
         Tocadiscos(s, pos, maxWidth * 0.19f, maxHeight * 0.3f, r, maxWidth, maxHeight) { panel = true }
-        MandosColumna(s, Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 18.dp, bottom = 170.dp))
-        Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = 20.dp).padding(bottom = 14.dp)) {
+        // en los paneles del móvil, abajo asoma la letra (en vez de la tarjeta con su línea)
+        val paneles = s.asoma > 0.dp
+        val pie = if (paneles) Modifier.padding(bottom = s.asoma) else Modifier.navigationBarsPadding()
+        MandosColumna(s, Modifier.align(Alignment.BottomEnd).then(pie).padding(end = 18.dp, bottom = if (paneles) 86.dp else 170.dp))
+        Column(Modifier.align(Alignment.BottomCenter).then(pie).padding(horizontal = 20.dp).padding(bottom = if (paneles) 10.dp else 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Tecla(Ic.Arriba, "Letra", 54.dp, iconoTam = 22.dp, fondo = Color.White.copy(alpha = 0.12f)) { s.nav.vista = Vista.Letra }
                 Spacer(Modifier.width(14.dp))
                 TituloYArtista(s.c, Modifier.weight(1f), tam = 25)
-                Spacer(Modifier.width(8.dp))
-                BotonGuardar(s.c, Modifier.padding(end = 8.dp), fondo = Color.White.copy(alpha = 0.1f))
-                BotonIcono(Ic.Estilos, "Estilos", tam = 40.dp, iconoTam = 18.dp, fondo = Color.White.copy(alpha = 0.1f)) { s.nav.vista = Vista.Estilos }
             }
-            Spacer(Modifier.height(16.dp))
-            TarjetaAbajo(s, pos)
+            if (!paneles) {
+                Spacer(Modifier.height(16.dp))
+                TarjetaAbajo(s, pos)
+            }
+        }
+        // en el móvil de pie, la X para cerrarlo (con «arriba y abajo», deslizar ya no lo cierra)
+        if (s.nav.movilDePie && !s.previa) {
+            BotonCerrar(s, Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 18.dp, top = 30.dp), fondo = Color(0x59000000))
         }
         if (!s.previa) HojaEtiqueta(panel, s.c) { panel = false }
     }

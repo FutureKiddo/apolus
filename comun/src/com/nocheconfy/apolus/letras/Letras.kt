@@ -157,7 +157,9 @@ object Letras {
         return para < 0 || kotlin.math.abs(para - c.duracion) > 3000
     }
 
-    private fun construir(lrc: String, texto: String, fuente: String, dura: Long): Letra? {
+    private fun construir(lrcCruda: String, textoCrudo: String, fuente: String, dura: Long): Letra? {
+        val lrc = sinTraduccion(lrcCruda)
+        val texto = sinTraduccion(textoCrudo)
         if (lrc.isNotBlank()) {
             val ls = leerLrc(lrc)
             if (ls.isNotEmpty()) return Letra(ls, true, fuente, dura)
@@ -167,6 +169,15 @@ object Letras {
             return Letra(ls.filterIndexed { i, l -> !(l.pausa && (i == 0 || ls[i - 1].pausa)) }, false, fuente, dura)
         }
         return null
+    }
+
+    /**
+     * Algunas letras de LRCLIB traen la traducción pegada a cada línea con «^» («Si te quieres divertir^If you want to
+     * have fun»): se queda solo lo que se canta. Una «^» suelta no cuenta (con dos líneas así, ya es una traducción).
+     */
+    internal fun sinTraduccion(s: String): String {
+        if (s.isBlank() || s.lineSequence().count { '^' in it } < 2) return s
+        return s.lines().joinToString("\n") { l -> l.indexOf('^').let { i -> if (i >= 0) l.substring(0, i).trimEnd() else l } }
     }
 
     // ------------------------------------------------------------------ LyricsPlus
@@ -278,6 +289,8 @@ object Letras {
             val plano = o.optString("plainLyrics").takeIf { it != "null" }.orEmpty()
             if (sync.isBlank() && plano.isBlank()) continue
             var n = if (sync.isNotBlank()) 4.0 else 0.0
+            // con la traducción pegada (se le quita, pero mejor una limpia si la hay)
+            if ((sync.ifBlank { plano }).lineSequence().count { '^' in it } >= 2) n -= 0.5
             if (variante && (esVariante || VARIANTE.containsMatchIn(o.optString("albumName")))) n += 2.0
             val d = o.optDouble("duration", 0.0)
             if (d > 0 && duracion > 0) {
