@@ -55,13 +55,17 @@ object Favoritas {
     val datos: StateFlow<Set<Long>> = _datos.asStateFlow()
     private var archivo: File? = null
 
+    /** Si ya se han leído (hasta entonces parece que no tienes ninguna). */
+    @Volatile var leida = false
+        private set
+
     fun cargar(ctx: Contexto) {
         val f = File(ctx.filesDir, "favoritas.json").also { archivo = it }
-        if (!f.exists()) return
-        runCatching {
+        if (f.exists()) runCatching {
             val a = JSONArray(f.readText())
             _datos.value = (0 until a.length()).map { a.getLong(it) }.toSet()
         }
+        leida = true
     }
 
     fun exportar(): JSONArray = JSONArray(_datos.value.toList())

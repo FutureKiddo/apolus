@@ -52,6 +52,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -108,11 +110,17 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** La pantalla de letra y cola (según [Navegacion.vista]). */
+/**
+ * La pantalla de letra y cola (según [Navegacion.vista]). [enPanel]: en el móvil de pie es el panel de la letra (la cola
+ * es otro panel, que asoma por debajo en [Sonando.asoma]); [activo], si es el panel que se está mirando; [alOcultar]
+ * dice cuándo se esconden los mandos (para esconder también lo que asoma).
+ */
 @Composable
-fun VistaHoja(s: Sonando) {
+fun VistaHoja(s: Sonando, enPanel: Boolean = false, activo: Boolean = true, alOcultar: (Boolean) -> Unit = {}) {
     val c = s.c
-    val enLetra = s.nav.vista == Vista.Letra
+    val enLetra = enPanel || s.nav.vista == Vista.Letra
+    // en el móvil (o la tablet) de pie: arriba, la X o «volver», y «⋯» en vez de guardar
+    val movil = enPanel || s.nav.movilDePie
     val pos = rememberPosicionFina(s.estado.sonando)
     var sincronizando by remember { mutableStateOf(false) }
     val l = (s.letra as? EstadoLetra.Lista)?.letra
@@ -123,17 +131,18 @@ fun VistaHoja(s: Sonando) {
     val vinilo = Op.visDiseno.v == "vinilo"
     val panel = s.nav.personalizar && enLetra
     Atras(panel) { s.nav.personalizar = false }
-    LaunchedEffect(enLetra) { if (!enLetra) s.nav.personalizar = false }
+    LaunchedEffect(enLetra, activo) { if (!enLetra || !activo) s.nav.personalizar = false }
     val paleta by rememberPaleta(c, s.tinte)
     val suena = s.estado.sonando
-    val puedeOcultar = enLetra && !sincronizando && !panel && l?.sincronizada == true &&
+    val puedeOcultar = enLetra && activo && !sincronizando && !panel && l?.sincronizada == true &&
         ((s.estado.sonando && Op.inmersivo.v) || limpio)
     // «Mantener la pantalla encendida» mientras miras la letra
-    MantenerEncendida(enLetra && Op.pantallaEncendida.v)
+    MantenerEncendida(enLetra && activo && Op.pantallaEncendida.v)
     LaunchedEffect(toque, puedeOcultar) {
         oculto = false
         if (puedeOcultar) { delay(if (limpio) 3000 else 5000); oculto = true }
     }
+    LaunchedEffect(oculto) { alOcultar(oculto) }
     // en la tablet en horizontal (o cualquier pantalla ancha): la portada y los mandos a la izquierda, la letra a la derecha
     val config = pantalla()
     val apaisado = config.ancho >= 700 && config.ancho > config.alto && !limpio
@@ -164,7 +173,7 @@ fun VistaHoja(s: Sonando) {
                         when {
                             s.letra is EstadoLetra.Buscando -> Vacio("Buscando la letra…")
                             l == null -> Vacio("No hay letra para esta canción")
-                            else -> Lineas(l, pos, desfase, sincronizando, s.tinte, paleta) { linea ->
+                            else -> Lineas(l, pos, desfase, sincronizando, s.tinte, paleta, desplazable = !enPanel || !l.sincronizada) { linea ->
                                 if (escondidoAlTocar[0]) return@Lineas
                                 if (sincronizando) Sincronias.poner(c, pos.value - linea.t) else Mando.saltar(linea.t + desfase)
                             }
@@ -178,7 +187,7 @@ fun VistaHoja(s: Sonando) {
                     ListaCola(s)
                 }
             }
-            if (!sincronizando) BotonesLado(s, enLetra, oculto && !apaisado)
+            if (!sincronizando) BotonesLado(s, enLetra, oculto && !apaisado, enPanel)
         }
     }
     val tarjeta: @Composable () -> Unit = {
@@ -216,7 +225,7 @@ fun VistaHoja(s: Sonando) {
                             Text(c.titulo, style = titulo(26), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(c.artista, style = cuerpo(16, A.Suave, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        BotonGuardar(c, Modifier.padding(end = 8.dp), fondo = Color.White.copy(alpha = 0.16f), tam = 44.dp)
+                        BotonGuardar(c, Modifier.padding(end = 8.dp), fondo = Color.White.copy(alpha = 0.16f), tam = 44.dp, sinMarca = true)
                         botonSincronizar()
                         Spacer(Modifier.width(8.dp))
                         BotonCorazon(c)
@@ -233,16 +242,29 @@ fun VistaHoja(s: Sonando) {
         } else Column(Modifier.fillMaxSize().then(vigilar)) {
             if (limpio && enLetra) Spacer(Modifier.then(s.arrastre).statusBarsPadding().fillMaxWidth().height(30.dp))
             else Row(
-                Modifier.then(s.arrastre).statusBarsPadding().padding(top = 28.dp, start = 24.dp, end = 18.dp, bottom = 8.dp),
+                Modifier.then(s.arrastre).statusBarsPadding()
+                    .padding(top = if (movil) 30.dp else 28.dp, start = if (movil) 18.dp else 24.dp, end = 18.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (vinilo && enLetra) DiscoGirando(c, suena, 60.dp) else Portada(c, Modifier.size(60.dp), lado = 128, forma = esquinas(14))
-                Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                // en el móvil de pie: en los paneles, la X (deslizar ya no cierra); a pantalla completa, volver a la portada
+                if (enPanel) BotonCerrar(s, Modifier.padding(end = 12.dp))
+                else if (movil) BotonIcono(
+                    Ic.Reducir, "Volver a la portada", Modifier.padding(end = 12.dp), tam = 40.dp, iconoTam = 18.dp,
+                    fondo = Color.White.copy(alpha = 0.1f),
+                ) { s.nav.vista = Vista.Reproductor }
+                val mini = if (movil) 52.dp else 60.dp
+                if (vinilo && enLetra) DiscoGirando(c, suena, mini) else Portada(c, Modifier.size(mini), lado = 128, forma = esquinas(14))
+                Column(Modifier.weight(1f).padding(start = if (movil) 12.dp else 16.dp)) {
                     Text(c.titulo, style = titulo(20), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(c.artista, style = cuerpo(15, A.Suave, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                BotonGuardar(c, Modifier.padding(end = 8.dp), fondo = Color.White.copy(alpha = 0.16f), tam = 44.dp)
+                // en el móvil, guardar está en el menú «⋯» (arriba no hay sitio)
+                if (!movil) BotonGuardar(c, Modifier.padding(end = 8.dp), fondo = Color.White.copy(alpha = 0.16f), tam = 44.dp, sinMarca = true)
                 if (enLetra) botonSincronizar() else BotonCorazon(c)
+                if (movil) {
+                    Spacer(Modifier.width(8.dp))
+                    BotonIcono(Ic.Mas, "Más opciones", fondo = Color.White.copy(alpha = 0.14f)) { s.nav.menu = true }
+                }
             }
             centro(Modifier.weight(1f).fillMaxWidth())
             AnimatedVisibility(
@@ -257,11 +279,18 @@ fun VistaHoja(s: Sonando) {
                     BarraCancion(pos.value, s.estado.duracion, estilo = if (enLetra) Op.visAvance.v else "fina")
                     Spacer(Modifier.height(4.dp))
                     MandosGrandes(s.estado, tam = 60.dp)
-                    Spacer(Modifier.height(14.dp))
-                    tarjeta()
+                    if (!enPanel) {
+                        Spacer(Modifier.height(14.dp))
+                        tarjeta()
+                    }
                 }
             }
-            Spacer(Modifier.navigationBarsPadding().height(12.dp))
+            if (enPanel) {
+                // el hueco de la cola que asoma (con los mandos escondidos, la cola se esconde y la letra baja hasta abajo)
+                val barra = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val pie by animateDpAsState(if (oculto) barra + 12.dp else s.asoma, tween(450), label = "pie")
+                Spacer(Modifier.height(pie))
+            } else Spacer(Modifier.navigationBarsPadding().height(12.dp))
         }
         if (enLetra) BordeLuz(paleta, suena)
         AnimatedVisibility(
@@ -279,13 +308,13 @@ fun VistaHoja(s: Sonando) {
 
 /** Los botones redondos de la derecha: en la letra, la cola y el corazón; en la cola, la letra, aleatorio y repetir. */
 @Composable
-private fun BoxScope.BotonesLado(s: Sonando, enLetra: Boolean, oculto: Boolean) {
+private fun BoxScope.BotonesLado(s: Sonando, enLetra: Boolean, oculto: Boolean, enPanel: Boolean = false) {
     AnimatedVisibility(!oculto, Modifier.align(Alignment.BottomEnd), enter = fadeIn(), exit = fadeOut()) {
         Column(Modifier.padding(end = 20.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val fondo = Color.White.copy(alpha = 0.16f)
             if (enLetra) {
                 BotonIcono(Ic.Paleta, "Personalizar la letra", fondo = fondo) { s.nav.personalizar = true }
-                BotonIcono(Ic.Arriba, "Ver la cola", fondo = fondo) { s.nav.vista = Vista.Cola }
+                if (!enPanel) BotonIcono(Ic.Arriba, "Ver la cola", fondo = fondo) { s.nav.vista = Vista.Cola }
                 BotonCorazon(s.c)
             } else {
                 BotonIcono(Ic.Letra, "Ver la letra", fondo = fondo) { s.nav.vista = Vista.Letra }
@@ -375,7 +404,10 @@ private fun FilaCola(c: Cancion, sonando: Boolean, sonandoAhora: Boolean, modifi
         }
         Column(Modifier.weight(1f).padding(start = 14.dp, end = 8.dp)) {
             Text(c.titulo, style = cuerpo(17, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(c.artista, style = cuerpo(15, A.Suave), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                MarcasFila(c)
+                Text(c.artista, style = cuerpo(15, A.Suave), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         if (asa != null) Box(Modifier.size(44.dp).then(asa), contentAlignment = Alignment.Center) {
             Icon(Ic.Asa, "Arrastrar para mover", Modifier.size(22.dp), tint = A.Suave)
@@ -397,7 +429,12 @@ internal fun BoxScope.Avisos(c: Cancion, l: Letra, desfase: Long, sincronizando:
 }
 
 @Composable
-internal fun Lineas(l: Letra, pos: State<Long>, desfase: Long, sincronizando: Boolean, tinte: Color, paleta: List<Color>, alTocar: (Linea) -> Unit) {
+internal fun Lineas(
+    l: Letra, pos: State<Long>, desfase: Long, sincronizando: Boolean, tinte: Color, paleta: List<Color>,
+    /** si se puede mover con el dedo (en los paneles del móvil, la sincronizada no: el dedo pasa de panel) */
+    desplazable: Boolean = true,
+    alTocar: (Linea) -> Unit,
+) {
     val lista = rememberLazyListState()
     val actual by remember(l, desfase) { derivedStateOf { if (l.sincronizada) l.indice(pos.value - desfase) else -1 } }
     val profundidad = Preferencias.profundidad && !sincronizando
@@ -436,6 +473,7 @@ internal fun Lineas(l: Letra, pos: State<Long>, desfase: Long, sincronizando: Bo
         }
         LazyColumn(
             state = lista,
+            userScrollEnabled = desplazable,
             modifier = Modifier.widthIn(max = 760.dp).fillMaxSize().bordesSuaves(0.05f, 0.9f),
             contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = if (l.sincronizada) hueco else 16.dp, bottom = maxHeight * 0.7f),
             verticalArrangement = Arrangement.spacedBy(26.dp),

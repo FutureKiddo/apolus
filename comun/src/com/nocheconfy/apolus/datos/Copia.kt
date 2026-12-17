@@ -27,6 +27,7 @@ object Copia {
             .put("escuchas", escuchas)
             .put("favoritas", favoritas)
             .put("sincronias", sincronias)
+            .put("artistas", ArtistasFavoritos.exportar())
             .put("opciones", Opciones.exportar())
             .put("interfaz", extra)
             .toString(1)
@@ -68,6 +69,7 @@ object Copia {
             }
         }
         Sincronias.importar(sinc)
+        j.optJSONArray("artistas")?.let { ArtistasFavoritos.importar(it) }
 
         j.optJSONObject("opciones")?.let { Opciones.importar(it) }
         return Resultado(encontradas, perdidas, j.optJSONObject("interfaz"))

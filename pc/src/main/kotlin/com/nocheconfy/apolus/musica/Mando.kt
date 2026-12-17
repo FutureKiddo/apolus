@@ -51,6 +51,8 @@ object Mando {
     private var contada = false
 
     init {
+        // la siguiente ya suena (mezclada con la que acababa o justo detrás): se pasa a ella sin parar el motor
+        motor.alCruzar = { id, sesion -> alcance.launch { alCruzar(id, sesion) } }
         // cada segundo: la barra y la letra piden la posición solas; aquí se apunta lo escuchado y se guarda el estado
         alcance.launch {
             var n = 0
@@ -82,6 +84,8 @@ object Mando {
     fun refrescar() {
         // mandando otro aparato (Enlace): se ve lo que suena allí
         if (Enlace.controlando.value != null) { _estado.value = Enlace.vistaRemota(); return }
+        // lo que va después, para que el motor lo arranque antes de que acabe esta
+        motor.siguiente = proxima()
         val c = actual?.let { Biblioteca.cancion(it.id) ?: it }
         val siguientes = mutableListOf<Pair<Int, Cancion>>()
         for (k in pos + 1 until orden.size) {
@@ -294,28 +298,77 @@ object Mando {
         if (ms == 0L) { acumulado = 0; contada = false }
         sonando = sonar
         tramoDesde = if (sonar) System.currentTimeMillis() else 0
-        val vez = c.id to ms
         // «Igualar el volumen»: lo medido de esta canción (si aún no, se mide ahora y se aplica poco a poco)
         val g = Sonoridad.ganancia(c)
-        motor.igualar = g ?: 1f
-        if (g == null && !f.startsWith("http")) alcance.launch {
-            Sonoridad.medir(c, f)?.let { if (actual?.id == c.id) motor.igualar = it }
-        }
-        // y la siguiente, para que ya esté medida cuando suene; si es de internet, con su audio ya pedido a YouTube
-        // (pedirlo es casi todo lo que tardaba en sonar al pasar de canción: 1,5–2,7 s)
-        orden.getOrNull(pos + 1)?.let { cola.getOrNull(it) }?.let { sig ->
-            val fs = fuente(sig)
-            if (Sonoridad.ganancia(sig) == null) fs?.takeIf { !it.startsWith("http") }?.let { alcance.launch { Sonoridad.medir(sig, it) } }
-            val v = sig.red
-            // (y su primer trozo ya bajado: al pasar a ella, ffmpeg lo tiene al momento)
-            if (v != null && fs != null && ProxyRed.esSuya(fs)) ProxyRed.preparar(v)
-        }
+        medirSiFalta(c, f)
+        prepararSiguiente()
         // la letra ajustada a tu versión, si dura distinto que la del disco
         SincroAuto.revisar(c)
-        motor.abrir(f, ms, sonar,
-            alAcabar = { alcance.launch { if (actual?.id == vez.first) alAcabar() } },
-            alFallar = { m -> alcance.launch { if (actual?.id == vez.first) fallo(c, m) } },
+        motor.abrir(c.id, f, ms, sonar, g ?: 1f,
+            alAcabar = { acaba -> alcance.launch { if (actual?.id == acaba) alAcabar() } },
+            alFallar = { falla, m -> alcance.launch { actual?.takeIf { it.id == falla }?.let { fallo(it, m) } } },
         )
+        fallosSeguidos = 0
+        refrescar()
+        guardar()
+    }
+
+    /** «Igualar el volumen» de [c] si aún no está medida: se mide ahora (sonando ya) y se aplica poco a poco. */
+    private fun medirSiFalta(c: Cancion, f: String) {
+        if (Sonoridad.ganancia(c) != null || f.startsWith("http")) return
+        alcance.launch { Sonoridad.medir(c, f)?.let { motor.igualar(c.id, it) } }
+    }
+
+    /**
+     * La siguiente de la cola, para que esté lista cuando suene: medida y, si es de internet, con su audio ya pedido a
+     * YouTube (pedirlo es casi todo lo que tardaba en sonar al pasar de canción: 1,5–2,7 s) y su primer trozo bajado.
+     */
+    private fun prepararSiguiente() {
+        orden.getOrNull(pos + 1)?.let { cola.getOrNull(it) }?.let { sig ->
+            val fs = fuente(sig)
+            if (Sonoridad.ganancia(sig) == null) fs?.takeIf { !it.startsWith("http") }?.let {
+                alcance.launch { Sonoridad.medir(sig, it)?.let { g -> motor.igualar(sig.id, g); refrescar() } }
+            }
+            val v = sig.red
+            if (v != null && fs != null && ProxyRed.esSuya(fs)) ProxyRed.preparar(v)
+        }
+    }
+
+    /** Lo que sonará al acabar esta (lo mismo que haría alAcabar), para que el motor lo arranque antes y lo enlace. */
+    private fun proxima(): Motor.Proxima? {
+        if (pos !in orden.indices) return null
+        val i = when {
+            modoRepetir == Repetir.UNA -> pos
+            pos + 1 < orden.size -> pos + 1
+            modoRepetir == Repetir.TODAS -> 0
+            else -> return null
+        }
+        val sig = orden.getOrNull(i)?.let { cola.getOrNull(it) } ?: return null
+        val f = fuente(sig) ?: return null
+        val a = actual
+        return Motor.Proxima(sig.id, f, Sonoridad.ganancia(sig) ?: 1f, a != null && i == pos + 1 && a.seguidaEnDisco(sig))
+    }
+
+    /** La siguiente ya suena (ha entrado mezclándose con la que acababa, o justo detrás): se pasa a ella sin parar nada. */
+    private fun alCruzar(id: Long, sesion: Int) {
+        if (sesion != motor.sesion) return // mientras tanto has puesto tú otra
+        cerrarTramo()
+        val i = when {
+            modoRepetir == Repetir.UNA -> pos
+            pos + 1 < orden.size -> pos + 1
+            modoRepetir == Repetir.TODAS && orden.isNotEmpty() -> 0
+            else -> -1
+        }
+        // la que el motor ha puesto (si la cola cambió justo en ese momento, se busca)
+        pos = if (i >= 0 && cola.getOrNull(orden[i])?.id == id) i
+        else orden.indices.firstOrNull { cola.getOrNull(orden[it])?.id == id } ?: return
+        val c = actual ?: return
+        acumulado = 0
+        contada = false
+        tramoDesde = if (sonando) System.currentTimeMillis() else 0
+        fuente(c)?.let { medirSiFalta(c, it) }
+        prepararSiguiente()
+        SincroAuto.revisar(c)
         fallosSeguidos = 0
         refrescar()
         guardar()

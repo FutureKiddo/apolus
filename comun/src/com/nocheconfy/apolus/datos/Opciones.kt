@@ -32,6 +32,11 @@ object Opciones {
         for (o in oyentes.toList()) o(clave)
     }
 
+    /** Solo para las capturas de prueba: cambia un ajuste mientras dura esta vez, sin guardarlo. */
+    fun probar(clave: String, v: Any) {
+        valores[clave] = v
+    }
+
     /** Avisa de cada ajuste que cambia; devuelve cómo dejar de escuchar. */
     fun escuchar(o: (String) -> Unit): () -> Unit {
         oyentes += o
@@ -89,6 +94,12 @@ object Op {
     val tono = OpNum("tono", 1f)
     val fundido = OpSi("fundido", true)
     val fundidoMs = OpNum("fundidoMs", 400f)
+    /** Mezclar una canción con la siguiente: la que acaba baja mientras la siguiente sube (sin el silencio de en medio). */
+    val cruce = OpSi("cruce", true)
+    /** Cuánto dura esa mezcla (1–10 s). */
+    val cruceMs = OpNum("cruceMs", 6000f)
+    /** Dos canciones seguidas del mismo disco no se mezclan: van una detrás de otra, sin hueco, como en el disco. */
+    val cruceDiscos = OpSi("cruceDiscos", true)
 
     // en reproducción
     val insignia = OpSi("insignia", true)
@@ -115,12 +126,19 @@ object Op {
     val carpetaMusica = OpTexto("carpetaMusica", "")
     /** en el PC: el volumen de Apolus (0..1) */
     val volumen = OpNum("volumen", 1f)
+    /** en el PC: dónde quedó el minirreproductor («x,y,ancho,alto» en dp; vacío: abajo a la derecha) */
+    val miniVentana = OpTexto("miniVentana", "")
+    /** cuántas veces se ha dicho que el corazón, mantenido, guarda la canción (se dice tres veces y ya) */
+    val pistaCorazon = OpNum("pistaCorazon", 0f)
     /** en el PC: bajar las canciones muy fuertes hasta −14 LUFS, como Spotify */
     val igualarVolumen = OpSi("igualarVolumen", true)
     /** internet (versión personal): «alta» (Opus ~160 kbps) o «ahorro» (~64 kbps, gasta menos datos) */
     val redCalidad = OpTexto("redCalidad", "alta")
     /** lo último buscado en internet, una búsqueda por línea */
     val busquedasRecientes = OpTexto("busquedasRecientes", "")
+    /** Biblioteca: «recientes» o «az»; y si se ve en cuadrícula (en lista, si no) */
+    val bibliotecaOrden = OpTexto("bibliotecaOrden", "recientes")
+    val bibliotecaCuadricula = OpSi("bibliotecaCuadricula", false)
     /** cada cuántos días se renuevan «Tus mezclas» (1, 3 o 7) */
     val mezclasCada = OpNum("mezclasCada", 3f)
     /** lo que traes de Spotify cuenta en Olimpo, «Tú» y tus mezclas (ver Spotify.kt) */
@@ -136,7 +154,18 @@ object Op {
     val gestoDerecha = OpTexto("gestoDerecha", "cola")
     val gestoIzquierda = OpTexto("gestoIzquierda", "despues")
     val arrastrarCerrar = OpSi("arrastrarCerrar", true)
+    /**
+     * En el móvil de pie, cómo se pasa de la portada a la letra y a la cola: «lados» (deslizando la portada a los lados,
+     * y solo cambia ese recuadro) o «vertical» (tres paneles uno debajo de otro, en bucle, con una X para salir).
+     */
+    val cambioVista = OpTexto("cambioVista", "lados")
     val miniArriba = OpSi("miniArriba", true)
+    /** en las listas, junto al artista: el círculo verde de las descargadas y el disco de las que están en el aparato */
+    val marcasOrigen = OpSi("marcasOrigen", true)
+    /** la etiqueta «IA» en las canciones que parecen hechas con inteligencia artificial (ver Ia.kt) */
+    val marcaIa = OpSi("marcaIa", true)
+    /** los artistas que has dicho que no son IA (uno por línea, como los deja Biblioteca.normal) */
+    val noEsIa = OpTexto("noEsIa", "")
 
     // la letra a tu gusto (lo que tenía el visor de letras de Cristal)
     val visDiseno = OpTexto("visDiseno", "cabecera")
@@ -180,4 +209,9 @@ fun restablecerLetra() {
         is OpNum -> o.poner(o.def)
         is OpTexto -> o.poner(o.def)
     }
+}
+
+/** Las capturas de la web (`--demo`): con la música de ejemplo no se busca nada en internet (ni mezclas ni artistas). */
+object Demo {
+    @Volatile var si = false
 }

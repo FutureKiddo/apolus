@@ -32,9 +32,14 @@ object Red {
 
     suspend fun portadaSpotify(uri: String): String? = null
 
+    suspend fun listaYoutube(enlace: String, maximo: Int = 200): ListaRed =
+        throw FalloRed("Traer una lista por su enlace solo está en tu versión personal de Apolus")
+
     suspend fun lista(url: String, maximo: Int = 120): List<Cancion> = emptyList()
 
     fun audio(video: String, calidad: String): AudioRed = throw FalloRed("Esta versión de Apolus no tiene internet")
 
     fun olvidarAudio(video: String) {}
+
+    fun calentar() {}
 }

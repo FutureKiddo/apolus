@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -108,6 +109,28 @@ object Spotify {
     /** Lo que se está haciendo ahora (para enseñarlo): «Leyendo tus datos…», «Buscando «X»» (34 de 100). */
     data class Tarea(val que: String, val hechas: Int = 0, val total: Int = 0)
 
+    /**
+     * Una lista que se trae por su enlace, para la página «Importar»: en qué va, cómo se llama, su carátula, cuántas
+     * lleva buscadas de [total] y las que se han encontrado ([halladas], en el orden en que se encuentran: son las que
+     * se ven entrar en la lista). Al acabar, [mezcla] (la lista ya guardada) y [mensaje] (lo que ha pasado).
+     */
+    data class Importacion(
+        val enlace: String, val fase: Fase, val nombre: String = "", val autor: String = "", val portada: String? = null,
+        val total: Int = 0, val hechas: Int = 0, val halladas: List<Cancion> = emptyList(),
+        val mezcla: Mezclas.Mezcla? = null, val mensaje: String = "",
+        /** cuándo empezó (cada importación es otra aunque sea el mismo enlace) */
+        val desde: Long = System.nanoTime(),
+        /** de dónde viene (Spotify, YouTube Music… o tus capturas) */
+        val servicio: Traer.Servicio = Traer.Servicio.Spotify,
+    ) {
+        /** viene de capturas (no hay enlace que enseñar) */
+        val deCapturas: Boolean get() = enlace.startsWith("capturas:")
+
+        enum class Fase { Leyendo, Buscando, Hecha, Fallo }
+
+        val enMarcha: Boolean get() = fase == Fase.Leyendo || fase == Fase.Buscando
+    }
+
     private val _historial = MutableStateFlow<Historial?>(null)
     val historial: StateFlow<Historial?> = _historial.asStateFlow()
     private val _listas = MutableStateFlow<List<Lista>>(emptyList())
@@ -118,6 +141,9 @@ object Spotify {
     val megusta: StateFlow<List<Pista>> = _megusta.asStateFlow()
     private val _tarea = MutableStateFlow<Tarea?>(null)
     val tarea: StateFlow<Tarea?> = _tarea.asStateFlow()
+    private val _importacion = MutableStateFlow<Importacion?>(null)
+    /** la última lista traída por su enlace (o la que se está trayendo), para «Importar» */
+    val importacion: StateFlow<Importacion?> = _importacion.asStateFlow()
     private val _cargado = MutableStateFlow(false)
     val cargado: StateFlow<Boolean> = _cargado.asStateFlow()
 
@@ -348,6 +374,14 @@ object Spotify {
     /** Para las capturas de prueba del PC: enseñar la barra de progreso sin hacer nada. */
     fun simularTarea(t: Tarea?) { _tarea.value = t }
 
+    /** Para las capturas de prueba del PC: una importación de mentira (la página «Importar» la enseña igual). */
+    fun simularImportacion(i: Importacion?) { _importacion.value = i }
+
+    /** «Importar otra»: se olvida la que ya acabó (la que está en marcha, no). */
+    fun olvidarImportacion() {
+        if (_importacion.value?.enMarcha != true) _importacion.value = null
+    }
+
     /** Lo que cuenta lo de Spotify en tus escuchas ha cambiado (Op.spotifyCuenta). */
     fun alCambiarCuenta() = Escuchas.rehacer()
 
@@ -374,25 +408,33 @@ object Spotify {
         }
     }
 
-    /** Una lista o un álbum de Spotify por su enlace (versión personal). */
+    /**
+     * Una lista o un álbum de Spotify por su enlace (versión personal). Lo que va pasando se ve en [importacion]: la
+     * carátula y el nombre en cuanto se lee y cada canción según se encuentra.
+     */
+    /**
+     * Trae una lista por su enlace, sea de donde sea: Spotify (se busca cada canción), YouTube Music o YouTube (sus
+     * canciones ya son de aquí). De las apps que no dejan leer sus listas (Amazon Music…), dice que se traiga desde
+     * capturas. Lo que pasa se ve en [importacion].
+     */
     fun traerEnlace(ctx: Contexto, enlace: String, alAcabar: (Mezclas.Mezcla?, String) -> Unit) {
+        if (_importacion.value?.enMarcha == true) return
+        val servicio = Traer.servicio(enlace)
+        _importacion.value = Importacion(enlace, Importacion.Fase.Leyendo, servicio = servicio ?: Traer.Servicio.Spotify)
         ambito.launch {
             cargar(ctx)
             val (m, dicho) = cerrojo.withLock {
                 try {
-                    _tarea.value = Tarea("Leyendo la lista de Spotify")
-                    val l = try {
-                        Red.listaSpotify(enlace)
-                    } catch (e: Exception) {
-                        return@withLock null to (e.message ?: "No he podido leer esa lista")
+                    when {
+                        servicio == null -> fallo("Ese enlace no es de una lista de Spotify, YouTube Music ni YouTube")
+                        !servicio.porEnlace -> fallo("${servicio.nombre} no deja leer sus listas con el enlace. Haz capturas de la lista y tráela desde ellas")
+                        servicio == Traer.Servicio.Spotify -> deSpotify(ctx, enlace)
+                        else -> deYoutube(ctx, enlace, servicio)
                     }
-                    val (m, dicho) = hacerLista(ctx, l.nombre, l.uri, l.pistas)
-                    // su carátula de Spotify, como icono y banner de la lista
-                    if (m != null && l.portada != null) {
-                        AspectoListas.cargar(ctx)
-                        AspectoListas.poner(m.id, AspectoListas.Aspecto(banner = "url:${l.portada}", icono = "url:${l.portada}"))
-                    }
-                    m to if (m != null && l.cortada) "$dicho · Spotify solo enseña las 100 primeras" else dicho
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    fallo("No he podido traer esa lista")
                 } finally {
                     _tarea.value = null
                 }
@@ -401,17 +443,122 @@ object Spotify {
         }
     }
 
-    /** Busca cada canción y guarda la lista en tu Biblioteca (como una mezcla guardada, de tipo «spotify»). */
-    private suspend fun hacerLista(ctx: Contexto, titulo: String, de: String, todas: List<Pista>): Pair<Mezclas.Mezcla?, String> {
+    /**
+     * Trae una lista leída de tus capturas ([pistas], ya revisadas): se busca cada canción como las de Spotify.
+     * Lo que pasa se ve en [importacion], como con un enlace.
+     */
+    fun traerPistas(ctx: Contexto, nombre: String, servicio: Traer.Servicio, pistas: List<Pista>, alAcabar: (Mezclas.Mezcla?, String) -> Unit) {
+        if (_importacion.value?.enMarcha == true || pistas.isEmpty()) return
+        val desde = System.currentTimeMillis()
+        val total = minOf(pistas.size, MAXIMO_LISTA)
+        _importacion.value = Importacion("capturas:$desde", Importacion.Fase.Buscando, nombre = nombre, total = total, servicio = servicio)
+        ambito.launch {
+            cargar(ctx)
+            val (m, dicho) = cerrojo.withLock {
+                try {
+                    val (m, dicho) = hacerLista(ctx, nombre, "capturas:${servicio.name.lowercase()}:$desde", pistas, servicio.kicker, alHallar())
+                    acabar(m, dicho, total)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    fallo("No he podido traer esa lista")
+                } finally {
+                    _tarea.value = null
+                }
+            }
+            alAcabar(m, dicho)
+        }
+    }
+
+    private fun fallo(dicho: String): Pair<Mezclas.Mezcla?, String> {
+        _importacion.update { it?.copy(fase = Importacion.Fase.Fallo, mensaje = dicho) }
+        return null to dicho
+    }
+
+    private fun acabar(m: Mezclas.Mezcla?, dicho: String, total: Int): Pair<Mezclas.Mezcla?, String> {
+        _importacion.update {
+            it?.copy(fase = if (m != null) Importacion.Fase.Hecha else Importacion.Fase.Fallo, hechas = total, mezcla = m, mensaje = dicho)
+        }
+        return m to dicho
+    }
+
+    /** Cada canción según se busca: a la importación, para verla entrar. */
+    private fun alHallar(): (Cancion?, Int) -> Unit = { c, hechas ->
+        _importacion.update { i ->
+            i?.copy(hechas = maxOf(i.hechas, hechas), halladas = if (c != null && i.halladas.none { it.id == c.id }) i.halladas + c else i.halladas)
+        }
+    }
+
+    private suspend fun deSpotify(ctx: Contexto, enlace: String): Pair<Mezclas.Mezcla?, String> {
+        _tarea.value = Tarea("Leyendo la lista de Spotify")
+        val l = try {
+            Red.listaSpotify(enlace)
+        } catch (e: Exception) {
+            return fallo(e.message ?: "No he podido leer esa lista")
+        }
+        val total = minOf(l.pistas.size, MAXIMO_LISTA)
+        _importacion.update { it?.copy(fase = Importacion.Fase.Buscando, nombre = l.nombre, autor = l.autor, portada = l.portada, total = total) }
+        val (m, dicho) = hacerLista(ctx, l.nombre, l.uri, l.pistas, Traer.Servicio.Spotify.kicker, alHallar())
+        // su carátula de Spotify, como icono y banner de la lista
+        if (m != null && l.portada != null) ponerPortada(ctx, m, l.portada)
+        return acabar(m, if (m != null && l.cortada) "$dicho · Spotify solo enseña las 100 primeras" else dicho, total)
+    }
+
+    /** Una lista de YouTube Music o de YouTube: sus canciones ya son de aquí, solo se ven entrar (las tuyas, las tuyas). */
+    private suspend fun deYoutube(ctx: Contexto, enlace: String, servicio: Traer.Servicio): Pair<Mezclas.Mezcla?, String> {
+        _tarea.value = Tarea("Leyendo la lista de ${servicio.nombre}")
+        val l = try {
+            Red.listaYoutube(enlace, MAXIMO_LISTA)
+        } catch (e: Exception) {
+            return fallo(e.message ?: "No he podido leer esa lista")
+        }
+        val total = l.canciones.size
+        _importacion.update { it?.copy(fase = Importacion.Fase.Buscando, nombre = l.nombre, autor = l.autor, portada = l.portada, total = total) }
+        Biblioteca.cargada.first { it }
+        EnRed.recordar(l.canciones)
+        // si una ya la tienes en tu música, la tuya
+        val local = indiceLocal()
+        val canciones = l.canciones.map { c -> local[Biblioteca.mismaCancion(c.titulo, c.artista)]?.takeIf { it.red == null } ?: c }.distinctBy { it.id }
+        val paso = (2600L / total.coerceAtLeast(1)).coerceIn(18L, 90L)
+        val cada = alHallar()
+        for ((k, c) in canciones.withIndex()) {
+            cada(c, k + 1)
+            kotlinx.coroutines.delay(paso)
+        }
+        val m = guardarTraida(ctx, l.nombre, "youtube:lista:${l.id}", servicio.kicker, canciones)
+        if (l.portada != null) ponerPortada(ctx, m, l.portada)
+        val dicho = "«${l.nombre}» ya está en tu Biblioteca" + if (l.cortada) " · solo las $MAXIMO_LISTA primeras" else ""
+        return acabar(m, dicho, total)
+    }
+
+    private suspend fun ponerPortada(ctx: Contexto, m: Mezclas.Mezcla, portada: String) {
+        AspectoListas.cargar(ctx)
+        AspectoListas.poner(m.id, AspectoListas.Aspecto(banner = "url:$portada", icono = "url:$portada"))
+    }
+
+    /**
+     * Una lista traída de fuera, guardada en tu Biblioteca como una mezcla guardada de tipo «spotify» (el nombre es
+     * de cuando solo se traían de Spotify: ahora es cualquier lista traída; [kicker] dice de dónde).
+     */
+    private suspend fun guardarTraida(ctx: Contexto, titulo: String, de: String, kicker: String, canciones: List<Cancion>): Mezclas.Mezcla {
+        val ahora = System.currentTimeMillis()
+        val m = Mezclas.Mezcla("$de#$ahora", "spotify", kicker, titulo, Mezclas.detalle(canciones), canciones, ahora, guardada = true, de = de)
+        Mezclas.anadir(ctx, m)
+        return m
+    }
+
+    /** Busca cada canción y guarda la lista en tu Biblioteca (ver [guardarTraida]). */
+    private suspend fun hacerLista(
+        ctx: Contexto, titulo: String, de: String, todas: List<Pista>, kicker: String = Traer.Servicio.Spotify.kicker,
+        alHallar: ((Cancion?, Int) -> Unit)? = null,
+    ): Pair<Mezclas.Mezcla?, String> {
         Biblioteca.cargada.first { it }
         val pistas = todas.take(MAXIMO_LISTA)
-        val halladas = encontrarTodas(pistas, "Buscando «$titulo»").filterNotNull().distinctBy { it.id }
+        val halladas = encontrarTodas(pistas, "Buscando «$titulo»", alHallar).filterNotNull().distinctBy { it.id }
         guardar()
         if (halladas.isEmpty()) return null to
             if (Red.disponible) "No he encontrado ninguna canción de «$titulo»" else "Ninguna canción de «$titulo» está en tu ${com.nocheconfy.apolus.plataforma.Dispositivo.nombre}"
-        val ahora = System.currentTimeMillis()
-        val m = Mezclas.Mezcla("$de#$ahora", "spotify", "De Spotify", titulo, Mezclas.detalle(halladas), halladas, ahora, guardada = true, de = de)
-        Mezclas.anadir(ctx, m)
+        val m = guardarTraida(ctx, titulo, de, kicker, halladas)
         val faltan = pistas.size - halladas.size
         return m to when {
             faltan <= 0 -> "«$titulo» ya está en tu Biblioteca"
@@ -451,8 +598,11 @@ object Spotify {
         return c
     }
 
-    /** Todas, 3 a la vez, contando por dónde va (para la barra de progreso). En el mismo orden; null = no está. */
-    private suspend fun encontrarTodas(pistas: List<Pista>, que: String): List<Cancion?> = coroutineScope {
+    /**
+     * Todas, 3 a la vez, contando por dónde va (para la barra de progreso). En el mismo orden; null = no está.
+     * [alHallar]: cada una según se busca (null si no está) y cuántas van.
+     */
+    private suspend fun encontrarTodas(pistas: List<Pista>, que: String, alHallar: ((Cancion?, Int) -> Unit)? = null): List<Cancion?> = coroutineScope {
         val local = indiceLocal()
         val turno = Semaphore(3)
         val hechas = AtomicInteger(0)
@@ -460,7 +610,9 @@ object Spotify {
         pistas.map { p ->
             async {
                 val c = local[p.clave] ?: turno.withPermit { encontrar(p, local) }
-                _tarea.value = Tarea(que, hechas.incrementAndGet(), pistas.size)
+                val n = hechas.incrementAndGet()
+                _tarea.value = Tarea(que, n, pistas.size)
+                alHallar?.invoke(c, n)
                 c
             }
         }.awaitAll()

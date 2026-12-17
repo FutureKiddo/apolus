@@ -165,7 +165,7 @@ private fun Oraculo(nav: Navegacion, canciones: List<Cancion>, muestra: List<Can
                 IconoApolus(com.nocheconfy.apolus.datos.Op.icono.v, Modifier.size(54.dp))
             }
             Text(saludo(), style = titulo(30), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp).weight(1f))
-            BotonIcono(Ic.Persona, "Tú") { nav.ir(Seccion.Tu) }
+            BotonTu(nav)
         }
 
         // tres portadas apiladas a la derecha, flotando (cada una a su ritmo al bajar: profundidad)

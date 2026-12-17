@@ -224,6 +224,132 @@ fun rememberElegirArchivos(alElegir: (List<Pair<String, () -> java.io.InputStrea
     return { lanzar.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/json", "application/octet-stream", "*/*")) }
 }
 
+/** El selector de fotos de Android, varias a la vez (las capturas de una lista, para «Traer listas › Desde capturas»). */
+@Composable
+fun rememberElegirImagenes(alElegir: (List<Pair<String, () -> java.io.InputStream>>) -> Unit): () -> Unit {
+    val ctx = LocalContext.current
+    val accion = androidx.compose.runtime.rememberUpdatedState(alElegir)
+    val lanzar = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia()) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        accion.value(uris.mapIndexed { i, uri ->
+            "Captura ${i + 1}" to { ctx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("No se puede abrir la captura ${i + 1}") }
+        })
+    }
+    return {
+        lanzar.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
+}
+
+/**
+ * El texto de una captura, con su sitio (para «Desde capturas»): lo lee ML Kit en el móvil, sin internet. Las capturas
+ * largas (las que bajan solas) se leen por trozos; las líneas se parten donde hay un hueco grande entre palabras.
+ */
+suspend fun leerTexto(ctx: Contexto, imagen: ByteArray): com.nocheconfy.apolus.datos.Traer.Captura =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        val medidas = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(imagen, 0, imagen.size, medidas)
+        val w = medidas.outWidth
+        val h = medidas.outHeight
+        if (w <= 0 || h <= 0) throw java.io.IOException("Eso no es una imagen")
+        // una captura del PC en 4K: a la mitad (sobra para leerla)
+        val muestra = if (w > 2200) 2 else 1
+        val decodificador = if (Build.VERSION.SDK_INT >= 31) android.graphics.BitmapRegionDecoder.newInstance(imagen, 0, imagen.size)
+        else @Suppress("DEPRECATION") android.graphics.BitmapRegionDecoder.newInstance(imagen, 0, imagen.size, false)
+            ?: throw java.io.IOException("No se puede abrir esa imagen")
+        val lector = com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS)
+        val trozos = ArrayList<com.nocheconfy.apolus.datos.Traer.Linea>()
+        val trozo = 2600
+        val solape = 240
+        try {
+            var y0 = 0
+            while (y0 < h) {
+                val alto = minOf(trozo, h - y0)
+                val bmp = decodificador.decodeRegion(android.graphics.Rect(0, y0, w, y0 + alto), BitmapFactory.Options().apply { inSampleSize = muestra })
+                    ?: throw java.io.IOException("No se puede abrir esa imagen")
+                val res = try {
+                    // la primera vez, Google Play puede estar aún bajando el lector: se espera un poco (como mucho ~30 s)
+                    var intento = 0
+                    var leido: com.google.mlkit.vision.text.Text? = null
+                    while (leido == null) {
+                        val r = runCatching {
+                            kotlinx.coroutines.suspendCancellableCoroutine<com.google.mlkit.vision.text.Text> { sigue ->
+                                lector.process(com.google.mlkit.vision.common.InputImage.fromBitmap(bmp, 0))
+                                    .addOnSuccessListener { sigue.resumeWith(Result.success(it)) }
+                                    .addOnFailureListener { sigue.resumeWith(Result.failure(it)) }
+                            }
+                        }
+                        val fallo = r.exceptionOrNull()
+                        if (fallo == null) { leido = r.getOrThrow(); break }
+                        val bajando = fallo is com.google.mlkit.common.MlKitException && fallo.errorCode == com.google.mlkit.common.MlKitException.UNAVAILABLE
+                        if (fallo is kotlinx.coroutines.CancellationException) throw fallo
+                        if (!bajando) throw java.io.IOException(fallo.message ?: "No he podido leer esa captura", fallo)
+                        if (++intento > 10) throw java.io.IOException("El lector de texto aún se está bajando (lo baja Google Play). Prueba en un minuto", fallo)
+                        kotlinx.coroutines.delay(3000)
+                    }
+                    leido!!
+                } finally {
+                    bmp.recycle()
+                }
+                val primero = y0 == 0
+                val ultimo = y0 + alto >= h
+                val desde = if (primero) 0f else solape / 2f
+                val hasta = if (ultimo) alto.toFloat() else alto - solape / 2f
+                for (bloque in res.textBlocks) for (linea in bloque.lines) {
+                    for (p in partirLinea(linea)) {
+                        val cy = (p.y + p.alto / 2) * muestra
+                        if (cy < desde || cy >= hasta) continue
+                        trozos += com.nocheconfy.apolus.datos.Traer.Linea(p.texto, p.x * muestra, p.y * muestra + y0, p.ancho * muestra, p.alto * muestra)
+                    }
+                }
+                if (ultimo) break
+                y0 += trozo - solape
+            }
+        } finally {
+            lector.close()
+            decodificador.recycle()
+        }
+        com.nocheconfy.apolus.datos.Traer.Captura.dePixeles(w, h, trozos)
+    }
+
+/**
+ * Pide a Google Play el lector de texto de ML Kit (si aún no lo tiene), al abrir «Desde capturas»: así, cuando elijas
+ * las capturas, ya está. Sin Google Play, nada (al leer se dirá).
+ */
+fun prepararLector(ctx: Contexto) {
+    runCatching {
+        val lector = com.google.mlkit.vision.text.TextRecognition.getClient(com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS)
+        com.google.android.gms.common.moduleinstall.ModuleInstall.getClient(ctx)
+            .installModules(com.google.android.gms.common.moduleinstall.ModuleInstallRequest.newBuilder().addApi(lector).build())
+            .addOnCompleteListener { lector.close() }
+    }
+}
+
+/** Una línea de ML Kit, partida donde entre dos palabras hay un hueco de casi dos letras de alto (título | duración). */
+private fun partirLinea(l: com.google.mlkit.vision.text.Text.Line): List<com.nocheconfy.apolus.datos.Traer.Linea> {
+    val palabras = l.elements.filter { it.boundingBox != null }.sortedBy { it.boundingBox!!.left }
+    val caja = l.boundingBox
+    if (palabras.isEmpty()) return if (caja == null) emptyList()
+    else listOf(com.nocheconfy.apolus.datos.Traer.Linea(l.text, caja.left.toFloat(), caja.top.toFloat(), caja.width().toFloat(), caja.height().toFloat()))
+    val alto = palabras.map { it.boundingBox!!.height() }.sorted()[palabras.size / 2]
+    val salida = ArrayList<com.nocheconfy.apolus.datos.Traer.Linea>()
+    var grupo = arrayListOf(palabras[0])
+    fun cerrar() {
+        val x0 = grupo.minOf { it.boundingBox!!.left }
+        val y0 = grupo.minOf { it.boundingBox!!.top }
+        val x1 = grupo.maxOf { it.boundingBox!!.right }
+        val y1 = grupo.maxOf { it.boundingBox!!.bottom }
+        salida += com.nocheconfy.apolus.datos.Traer.Linea(grupo.joinToString(" ") { it.text }, x0.toFloat(), y0.toFloat(), (x1 - x0).toFloat(), (y1 - y0).toFloat())
+    }
+    for (i in 1 until palabras.size) {
+        if (palabras[i].boundingBox!!.left - palabras[i - 1].boundingBox!!.right > alto * 1.8f) {
+            cerrar()
+            grupo = arrayListOf(palabras[i])
+        } else grupo += palabras[i]
+    }
+    cerrar()
+    return salida
+}
+
 /**
  * El selector de fotos de Android (para tu foto de perfil): devuelve cómo abrirlo. La foto llega girada como toca
  * (Android lee el giro de la cámara) y como mucho de 1600 px.

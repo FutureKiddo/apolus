@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Apolus · tu música, con su letra</title>
+<meta name="description" content="Apolus es un reproductor de música gratis y libre para Android y Windows: tu música, la de YouTube Music, letras palabra a palabra y tus listas de Spotify, YouTube Music o Amazon Music.">
+<meta property="og:title" content="Apolus · tu música, con su letra">
+<meta property="og:description" content="Reproductor de música gratis y libre para Android y Windows. Se descarga por su cuenta, sin cuenta y sin anuncios.">
+<meta property="og:image" content="https://futurekiddo.github.io/apolus/media/og.jpg">
+<meta name="theme-color" content="#000000">
+<link rel="icon" type="image/png" href="media/apolus.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Inter+Tight:wght@700;800&display=swap">
+<link rel="stylesheet" href="styles.css">
+<script>document.documentElement.classList.add('js')</script>
+</head>
+<body>
+
+<header class="barra">
+  <a class="marca" href="#arriba" aria-label="Apolus, al principio"><img src="media/apolus.png" width="40" height="40" alt=""><span>Apolus</span></a>
+  <nav aria-label="Secciones">
+    <a href="#que-hace">Qué hace</a>
+    <a href="#traer">Traer listas</a>
+    <a href="#preguntas">Preguntas</a>
+    <a class="barra-accion" href="#descargar">Descargar</a>
+  </nav>
+</header>
+
+<main id="arriba">
+
+  <!-- Portada: el título a la izquierda; abajo a la derecha, un escenario dorado con la tarjeta de lo que suena -->
+  <section class="portada" aria-labelledby="titulo">
+    <div class="portada-texto">
+      <h1 id="titulo"><span>Tu música,</span> <span>con su letra</span></h1>
+      <p class="portada-frase">Apolus es un reproductor gratis y libre para Android y Windows: tu música, la de YouTube Music y letras que se encienden palabra a palabra.</p>
+      <div class="portada-acciones">
+        <a class="boton" id="boton-portada" href="#descargar">Descargar gratis</a>
+        <a class="enlace-suave" href="#descargar" id="otro-aparato">Android y Windows · sin cuenta</a>
+      </div>
+    </div>
+    <div class="escenario">
+      <div class="suena" data-ui role="group" aria-label="Lo que suena en Apolus: «Luz de neón», con su letra palabra a palabra">
+        <div class="suena-cabeza">
+          <img class="suena-portada" src="media/portadas/00-neon.webp" width="96" height="96" alt="Portada de «Luz de neón»">
+          <div class="suena-datos">
+            <p class="suena-desde">Sonando desde Tu biblioteca</p>
+            <p class="suena-titulo">Luz de neón</p>
+            <p class="suena-artista">Marea Alta</p>
+          </div>
+        </div>
+        <ol class="suena-letra" id="suena-letra" aria-label="Letra">
+          <li>Se apagan las farolas de la Gran Vía</li>
+          <li>y tú brillas más que el neón</li>
+          <li>bajamos la ventanilla a medianoche</li>
+          <li>la ciudad suena a nuestra canción</li>
+          <li>Luz de neón en tu mirada</li>
+          <li>rosa y azul hasta el amanecer</li>
+          <li>nadie nos para esta madrugada</li>
+          <li>luz de neón, no te quiero perder</li>
+        </ol>
+        <div class="suena-barra">
+          <span id="suena-tiempo">0:14</span>
+          <span class="suena-pista"><span class="suena-avance" id="suena-avance"></span></span>
+          <span>3:34</span>
+        </div>
+        <div class="suena-botones">
+          <button type="button" id="suena-atras" aria-label="Línea anterior"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M19 5 9 12l10 7z"/></svg></button>
+          <button type="button" class="suena-pausa" id="suena-pausa" aria-label="Pausa" aria-pressed="false"><svg class="i-pausa" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg><svg class="i-sigue" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15L19.5 12z"/></svg></button>
+          <button type="button" id="suena-alante" aria-label="Línea siguiente"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M5 5l10 7-10 7z"/></svg></button>
+        </div>
+      </div>
+      <figure class="escenario-movil">
+        <img src="media/letra.webp" width="768" height="1664" alt="La letra de «Luz de neón» en el móvil, con la línea que suena encendida">
+      </figure>
+    </div>
+  </section>
+
+  <!-- Traer listas: a la izquierda lo que pegas, a la derecha lo que hace Apolus con ello -->
+  <section class="traer" id="traer" aria-labelledby="traer-titulo">
+    <h2 class="visualmente-oculto" id="traer-titulo">Traer tus listas de otras apps</h2>
+    <div class="traer-entrada">
+      <label class="traer-pista" for="traer-campo">Pega aquí el enlace de una lista</label>
+      <textarea id="traer-campo" rows="4" spellcheck="false">https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M</textarea>
+      <div class="traer-ejemplos" role="group" aria-label="Probar con un enlace de ejemplo">
+        <button type="button" data-enlace="https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M">Spotify</button>
+        <button type="button" data-enlace="https://music.youtube.com/playlist?list=PLiomXdAuOA96x_xPm1WZGIfewX2gFqIyR">YouTube Music</button>
+        <button type="button" data-enlace="https://music.amazon.es/playlists/B07H8L8P6Q">Amazon Music</button>
+        <button type="button" data-enlace="https://music.apple.com/es/playlist/pl.f4d106fed2bd41149aaacabb233eb5eb">Apple Music</button>
+      </div>
+      <p class="traer-mitad traer-mitad-a" aria-hidden="true">Pega el enlace</p>
+    </div>
+    <div class="traer-salida">
+      <div class="traida" data-ui aria-live="polite">
+        <div class="traida-tarjeta" id="traida-tarjeta">
+          <span class="traida-icono" id="traida-icono" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14"/></svg></span>
+          <span class="traida-texto">
+            <span class="traida-que" id="traida-que">Traer esta lista</span>
+            <span class="traida-detalle" id="traida-detalle">Una lista de Spotify: mírala entrar en tu Biblioteca</span>
+          </span>
+        </div>
+        <p class="traida-cuenta" id="traida-cuenta">De Spotify · 0 de 8 canciones</p>
+        <ol class="traida-lista" id="traida-lista"></ol>
+      </div>
+      <p class="traer-nota">Spotify, YouTube Music y YouTube se traen con su enlace. Amazon Music, Apple Music, Deezer y Tidal, con capturas de la lista: Apolus lee el texto en tu aparato, sin subirlo a ningún sitio.</p>
+      <p class="traer-mitad traer-mitad-b" aria-hidden="true">y es tuya</p>
+    </div>
+  </section>
+
+  <!-- Qué hace: el título se queda quieto a la izquierda mientras pasan sus partes, cada una con su captura -->
+  <section class="hace" id="que-hace" aria-labelledby="hace-titulo">
+    <div class="hace-fijo"><h2 id="hace-titulo">Lo que hace</h2></div>
+    <div class="hace-filas">
+      <article class="parte">
+        <h3>Letras palabra a palabra</h3>
+        <div class="parte-fila">
+          <img src="media/letra.webp" width="768" height="1664" loading="lazy" alt="La letra en el móvil, con la línea que suena encendida palabra a palabra">
+          <ul>
+            <li>Cada palabra se enciende cuando se canta.</li>
+            <li>Vienen de LyricsPlus y LRCLIB.</li>
+            <li>Se ajustan solas a tu versión de la canción.</li>
+            <li>Los duetos, cada voz a su lado.</li>
+            <li>En el PC, a pantalla completa y en grande.</li>
+          </ul>
+        </div>
+      </article>
+      <article class="parte parte-al-reves">
+        <h3>Tu biblioteca, junta</h3>
+        <div class="parte-fila">
+          <img src="media/biblioteca.webp" width="768" height="1664" loading="lazy" alt="La Biblioteca: Musas fijada arriba, artistas que te gustan y álbumes, con lo último escuchado primero">
+          <ul>
+            <li>Listas, álbumes y artistas, todo junto.</li>
+            <li>Pastillas para quedarte con una cosa.</li>
+            <li>Recientes o de la A a la Z, en lista o en cuadrícula.</li>
+            <li>Un corazón para los artistas que te gustan.</li>
+            <li>Los álbumes y sencillos traídos no cuentan como listas.</li>
+          </ul>
+        </div>
+      </article>
+      <article class="parte">
+        <h3>Tu música y la de internet</h3>
+        <div class="parte-fila">
+          <img src="media/inicio.webp" width="768" height="1664" loading="lazy" alt="Inicio de Apolus: Oráculo, lo que suena y tus mezclas">
+          <ul>
+            <li>Tu carpeta de música, con sus portadas.</li>
+            <li>YouTube Music para buscar y escuchar.</li>
+            <li>Guarda canciones y álbumes para oírlos sin conexión.</li>
+            <li>Oráculo: aleatorio de toda tu música.</li>
+            <li>Mezclas nuevas cada pocos días.</li>
+          </ul>
+        </div>
+      </article>
+      <article class="parte parte-al-reves">
+        <h3>Laboratorio de sonido</h3>
+        <div class="parte-fila">
+          <img src="media/laboratorio.webp" width="768" height="1664" loading="lazy" alt="El Laboratorio de sonido con el Escenario: los instrumentos colocados por una sala">
+          <ul>
+            <li>Ecualizador de 10 bandas.</li>
+            <li>Escenario: coloca la voz y los graves por una sala.</li>
+            <li>Espacial, 8D, reverb y sonoridad.</li>
+            <li>Con cascos o con altavoces.</li>
+            <li>Todo el sonido lo procesa Apolus.</li>
+          </ul>
+        </div>
+      </article>
+      <article class="parte">
+        <h3>Amigos</h3>
+        <div class="parte-fila">
+          <img src="media/amigos.webp" width="768" height="1664" loading="lazy" alt="Tu perfil con tus amigos y lo que escuchan ahora mismo">
+          <ul>
+            <li>Se añaden con un código de seis letras.</li>
+            <li>Ves lo que escuchan en ese momento.</li>
+            <li>Sus listas, sus discos y sus artistas.</li>
+            <li>Con tu foto de perfil.</li>
+            <li>Si no quieres compartir, no se guarda nada.</li>
+          </ul>
+        </div>
+      </article>
+      <article class="parte parte-al-reves">
+        <h3>Enlace entre aparatos</h3>
+        <div class="parte-fila">
+          <img class="recorte-pc" src="media/pc-letra.webp" width="1280" height="800" loading="lazy" alt="Apolus en el PC a pantalla completa, con la letra en grande">
+          <ul>
+            <li>El móvil, la tablet y el PC, en la misma Wi-Fi.</li>
+            <li>Pasa lo que suena de uno a otro.</li>
+            <li>Usa el móvil como mando del PC.</li>
+            <li>Cifrado de punta a punta.</li>
+            <li>Un código de seis cifras para enlazarlos.</li>
+          </ul>
+        </div>
+      </article>
+    </div>
+  </section>
+
+  <!-- Instalarlo: la barra de progreso de la app, en grande, con lo que tarda cada paso -->
+  <section class="pasos" aria-labelledby="pasos-titulo">
+    <h2 id="pasos-titulo">Un minuto y suena</h2>
+    <ol class="barra-pasos">
+      <li class="paso" style="--dura: 10">
+        <div class="paso-tramo" data-ui><h3 class="paso-dura">Diez segundos</h3></div>
+        <p>Primero, baja el APK (<span data-tam="apk">9 MB</span>) o el instalador de Windows (<span data-tam="exe">75 MB</span>).</p>
+      </li>
+      <li class="paso" style="--dura: 30">
+        <div class="paso-tramo" data-ui><h3 class="paso-dura">Medio minuto</h3></div>
+        <p>Luego, ábrelo: sin cuenta, sin anuncios y sin pedirte nada.</p>
+      </li>
+      <li class="paso" style="--dura: 20">
+        <div class="paso-tramo" data-ui><h3 class="paso-dura">Unos segundos</h3></div>
+        <p>Al final, Apolus encuentra tu música y sus portadas.</p>
+      </li>
+    </ol>
+  </section>
+
+  <!-- Sus nombres: un muro de palabras de la mitología, con capturas entre ellas -->
+  <section class="nombres" aria-labelledby="nombres-titulo">
+    <ul class="muro">
+      <li class="tile t-oro"><h2 id="nombres-titulo">Sus nombres</h2><span>Los de Apolo y los suyos</span></li>
+      <li class="tile t-rosa"><b>Musas</b><span>Tus «Me gusta»</span></li>
+      <li class="tile t-grafito"><b>Eco</b><span>Lo último que oíste</span></li>
+      <li class="tile t-ambar"><b>Olimpo</b><span>Lo que más escuchas</span></li>
+      <li class="tile t-foto"><img src="media/albumes.webp" width="768" height="1664" loading="lazy" alt="Álbumes en cuadrícula en la Biblioteca"></li>
+      <li class="tile t-azul"><b>Oráculo</b><span>Aleatorio de todo</span></li>
+      <li class="tile t-turquesa"><b>Coda</b><span>El final de cada lista</span></li>
+      <li class="tile t-negro"><img class="laurel" src="media/apolus.png" width="256" height="256" alt="El icono de Apolus: una corona de laurel dorada"><span>El laurel</span></li>
+      <li class="tile t-oro"><b>10</b><span>Bandas de ecualizador</span></li>
+      <li class="tile t-foto"><img src="media/traida.webp" width="768" height="1664" loading="lazy" alt="Un álbum traído de Spotify, que sale en Álbumes y no en Listas"></li>
+      <li class="tile t-rosa"><b>0 €</b><span>Sin anuncios</span></li>
+      <li class="tile t-grafito"><b>GPL</b><span>Código libre</span></li>
+    </ul>
+  </section>
+
+  <!-- Descargar: Android a un lado, Windows al otro; cada uno por su cuenta, sin Elysium -->
+  <section class="descargar" id="descargar" aria-labelledby="descargar-titulo">
+    <div class="descargar-cabeza">
+      <h2 id="descargar-titulo">Descárgalo</h2>
+      <p>Apolus va por su cuenta: no hace falta Elysium ni ninguna otra app. Versión <span data-version>0.23.0</span>.</p>
+    </div>
+    <div class="descargas">
+      <article class="descarga" aria-labelledby="d-android">
+        <img src="media/biblioteca.webp" width="768" height="1664" loading="lazy" alt="Apolus en un móvil Android">
+        <div class="descarga-texto">
+          <h3 id="d-android">Android</h3>
+          <p>Para móviles y tablets con Android 10 o más nuevo. Un APK de <span data-tam="apk">9 MB</span>.</p>
+          <a class="boton boton-negro" id="bajar-apk" href="https://github.com/FutureKiddo/apolus/releases/latest/download/Apolus-Android.apk">Descargar el APK</a>
+          <p class="descarga-nota">Android te pedirá permiso para instalar apps de fuera de Google Play: dale a «Permitir» una vez.</p>
+        </div>
+      </article>
+      <article class="descarga" aria-labelledby="d-windows">
+        <img class="recorte-pc" src="media/pc-biblioteca.webp" width="1280" height="800" loading="lazy" alt="Apolus en Windows, con la biblioteca a la izquierda y lo que suena a la derecha">
+        <div class="descarga-texto">
+          <h3 id="d-windows">Windows</h3>
+          <p>Para Windows 10 y 11 de 64 bits. Un instalador de <span data-tam="exe">75 MB</span> que se pone solo en tu usuario.</p>
+          <a class="boton boton-negro" id="bajar-exe" href="https://github.com/FutureKiddo/apolus/releases/latest/download/Instalar-Apolus-Windows.exe">Descargar el instalador</a>
+          <p class="descarga-nota">Si Windows avisa, toca «Más información» y luego «Ejecutar de todas formas».</p>
+        </div>
+      </article>
+    </div>
+    <p class="descargar-mas"><a href="https://github.com/FutureKiddo/apolus/releases">Todas las versiones</a> · <a href="https://github.com/FutureKiddo/apolus">El código en GitHub</a></p>
+  </section>
+
+  <!-- Preguntas: una franja por pregunta, con la respuesta a la vista -->
+  <section class="preguntas" id="preguntas" aria-labelledby="preguntas-titulo">
+    <div class="pregunta-cabeza"><h2 id="preguntas-titulo">Preguntas</h2></div>
+    <div class="pregunta">
+      <h3>¿Cuánto cuesta?</h3>
+      <p>Nada. Apolus es gratis, sin anuncios y sin suscripción. Es software libre con licencia GPL v3: el código entero está en GitHub.</p>
+    </div>
+    <div class="pregunta">
+      <h3>¿Necesito Elysium?</h3>
+      <p>No. Apolus se descarga y se instala por su cuenta desde esta página. Si ya usas Elysium, también está en su tienda, y se actualiza igual.</p>
+    </div>
+    <div class="pregunta">
+      <h3>¿Hace falta una cuenta?</h3>
+      <p>No. Tu música, tus listas y lo que escuchas se quedan en tu aparato. Solo Amigos usa un servidor, y solo si creas tu perfil.</p>
+    </div>
+    <div class="pregunta">
+      <h3>¿Funciona sin internet?</h3>
+      <p>Sí, con tu música y con lo que hayas guardado. Internet hace falta para buscar en YouTube Music, las letras nuevas y Amigos.</p>
+    </div>
+    <div class="pregunta">
+      <h3>¿Puedo traer mis listas?</h3>
+      <p>Sí. Las de Spotify, YouTube Music y YouTube con su enlace; las de Amazon Music, Apple Music, Deezer o Tidal, con capturas. También tu historial de Spotify, con el archivo de «Descargar tus datos».</p>
+    </div>
+    <div class="pregunta">
+      <h3>¿Por qué avisa al instalarlo?</h3>
+      <p>Porque no viene de Google Play ni de la Microsoft Store. Es el aviso de siempre con cualquier app de fuera de las tiendas; con permitirlo una vez basta.</p>
+    </div>
+  </section>
+
+</main>
+
+<footer class="pie">
+  <div class="pie-tile pie-frase">
+    <p>Apolus: tu música, con su letra, en el móvil y en el PC.</p>
+    <p class="pie-legal">Software libre (GPL v3). No está afiliado con YouTube, Google, Spotify, Amazon ni Apple. Los artistas, canciones y portadas de las capturas son de ejemplo.</p>
+  </div>
+  <nav class="pie-tile pie-nav" aria-label="Pie">
+    <a href="#que-hace">Qué hace</a>
+    <a href="#traer">Traer listas</a>
+    <a href="#descargar">Descargar</a>
+    <a href="#preguntas">Preguntas</a>
+  </nav>
+  <div class="pie-tile pie-version">
+    <p>Versión <span data-version>0.23.0</span></p>
+    <p data-fecha>17 de diciembre de 2026</p>
+  </div>
+  <div class="pie-tile pie-codigo">
+    <a href="https://github.com/FutureKiddo/apolus">github.com/FutureKiddo/apolus</a>
+  </div>
+  <div class="pie-tile pie-marca" aria-hidden="true">Apolus</div>
+  <a class="pie-tile pie-accion" href="#descargar">
+    <span>Descárgalo gratis</span>
+    <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M12 36 36 12M16 12h20v20"/></svg>
+  </a>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

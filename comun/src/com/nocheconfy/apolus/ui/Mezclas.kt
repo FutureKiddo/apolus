@@ -201,7 +201,7 @@ fun FilaMezclas(nav: Navegacion) {
     }
 }
 
-/** El botón «Guardar» de la página de una mezcla: lleno si ya está guardada. En una lista de Spotify, «Quitar». */
+/** El botón «Guardar» de la página de una mezcla: lleno si ya está guardada. En una lista traída (Spotify…), «Quitar». */
 @Composable
 fun BotonGuardarMezcla(id: String, tam: Dp = 48.dp, alQuitar: () -> Unit = {}) {
     val mezclas by Mezclas.mezclas.collectAsState()
@@ -209,7 +209,7 @@ fun BotonGuardarMezcla(id: String, tam: Dp = 48.dp, alQuitar: () -> Unit = {}) {
     if (m?.tipo == "spotify") {
         var preguntar by remember { mutableStateOf(false) }
         BotonIcono(Ic.Papelera, "Quitar de tu biblioteca", tam = tam, iconoTam = 20.dp, fondo = Color.Transparent, color = A.Texto) { preguntar = true }
-        if (preguntar) Confirmar("¿Quitar «${m.titulo}»?", "Se quita de tu Biblioteca. Puedes volver a traerla de Spotify cuando quieras.", "Quitar",
+        if (preguntar) Confirmar("¿Quitar «${m.titulo}»?", "Se quita de tu Biblioteca. Puedes volver a traerla cuando quieras.", "Quitar",
             { preguntar = false }) {
             preguntar = false
             Mezclas.quitar(id)
@@ -232,9 +232,28 @@ fun BotonGuardarMezcla(id: String, tam: Dp = 48.dp, alQuitar: () -> Unit = {}) {
 fun AvisoMezcla(id: String, modifier: Modifier = Modifier) {
     val mezclas by Mezclas.mezclas.collectAsState()
     val m = mezclas.firstOrNull { it.id == id } ?: return
+    if (m.tipo == "spotify") {
+        // una traída que es un álbum (o un EP, o un sencillo) no cuenta como lista: sale en «Álbumes». Se puede cambiar.
+        val album = m.esAlbum
+        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Traída ${m.kicker.replaceFirstChar { it.lowercase() }} · en " + if (album) "Álbumes" else "Listas",
+                style = cuerpo(13, A.Verde), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            Text(
+                if (album) "Es una lista" else "Es un álbum", style = cuerpo(13, A.Texto, FontWeight.SemiBold),
+                modifier = Modifier.padding(start = 10.dp).clip(RoundedCornerShape(16.dp)).background(A.VidrioFuerte)
+                    .pulsable(hundir = 0.94f) {
+                        Mezclas.ponerClase(m.id, if (album) "lista" else "album")
+                        Avisos.decir(if (album) "Ahora sale en Listas" else "Ahora sale en Álbumes")
+                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+        return
+    }
     Text(
-        if (m.tipo == "spotify") "Traída de Spotify · en tu biblioteca"
-        else if (m.guardada) "Guardada en tu biblioteca" else "Se renueva ${cuandoSeRenueva()} · guárdala para quedártela",
+        if (m.guardada) "Guardada en tu biblioteca" else "Se renueva ${cuandoSeRenueva()} · guárdala para quedártela",
         style = cuerpo(13, if (m.guardada) A.Verde else A.Tenue), modifier = modifier,
     )
 }

@@ -9,6 +9,16 @@ enum class TipoRed(val nombre: String) { Canciones("Canciones"), Artistas("Artis
 /** Un álbum de YouTube Music (es una lista suya: OLAK5uy_…). */
 data class AlbumRed(val url: String, val titulo: String, val artista: String, val portada: String?)
 
+/**
+ * Una lista de YouTube o de YouTube Music traída por su enlace, con sus canciones ya listas para sonar.
+ * [id]: el de la lista («PL…», «OLAK5uy_…»); [album]: es un álbum (sus canciones llevan su nombre y su portada);
+ * [cortada]: tenía más de las que se traen.
+ */
+data class ListaRed(
+    val id: String, val nombre: String, val autor: String, val portada: String?, val canciones: List<Cancion>,
+    val album: Boolean = false, val cortada: Boolean = false,
+)
+
 /** Un canal de YouTube con sus vídeos disponibles para escuchar en Apolus. */
 data class CanalRed(val url: String, val nombre: String, val portada: String?, val canciones: List<Cancion>)
 
