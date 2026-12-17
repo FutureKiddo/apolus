@@ -223,12 +223,17 @@ fun IconoLista(clave: String?, modifier: Modifier, forma: Shape, defecto: @Compo
 fun CabeceraSobre(
     clave: String?, kicker: String, titulo: String, detalle: String, muestra: Cancion?, nav: Navegacion, ancha: Boolean,
     icono: @Composable (Modifier) -> Unit, alEditar: (() -> Unit)?,
+    /** el banner de una lista que no es tuya (la de un amigo) */
+    bannerPropio: String? = null,
+    /** de dónde sacar el color si no hay banner ni [muestra] («dibujo:…» o «url:…») */
+    tinteDe: String? = null,
 ) {
     val datos by AspectoListas.datos.collectAsState()
-    val banner = clave?.let { datos[it]?.banner }
+    val banner = bannerPropio ?: clave?.let { datos[it]?.banner }
     val tinteCancion by rememberTinte(muestra, Color(0xFF4A4A52))
-    val tinteBanner by rememberTinteImagen(banner)
-    val color = if (banner != null) tinteBanner else tinteCancion
+    val deImagen = banner ?: tinteDe.takeIf { muestra == null }
+    val tinteBanner by rememberTinteImagen(deImagen)
+    val color = if (deImagen != null) tinteBanner else tinteCancion
     val fondo = LocalFondo.current
     val alto = if (ancha) 300.dp else 236.dp
     val lado = if (ancha) 136.dp else 64.dp

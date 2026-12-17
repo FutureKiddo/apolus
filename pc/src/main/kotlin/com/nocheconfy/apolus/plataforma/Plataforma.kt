@@ -307,6 +307,62 @@ fun rememberElegirArchivos(alElegir: (List<Pair<String, () -> java.io.InputStrea
     }
 }
 
+/** El selector de archivos de Windows para las capturas de una lista («Traer listas › Desde capturas»), varias a la vez. */
+@Composable
+fun rememberElegirImagenes(alElegir: (List<Pair<String, () -> java.io.InputStream>>) -> Unit): () -> Unit {
+    val accion by rememberUpdatedState(alElegir)
+    return remember {
+        {
+            val fotos = File(System.getProperty("user.home"), "Pictures")
+            val inicio = listOf(File(fotos, "Screenshots"), File(fotos, "Capturas de pantalla"), fotos).firstOrNull { it.isDirectory }
+                ?: File(System.getProperty("user.home"))
+            val c = javax.swing.JFileChooser(inicio).apply {
+                dialogTitle = "Las capturas de tu lista"
+                isMultiSelectionEnabled = true
+                fileFilter = javax.swing.filechooser.FileNameExtensionFilter("Capturas (.png, .jpg, .webp, .bmp)", "png", "jpg", "jpeg", "webp", "bmp")
+            }
+            if (c.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION) {
+                // en el orden de sus nombres (las capturas llevan la hora: así van de arriba abajo de la lista)
+                val elegidos = (c.selectedFiles.takeIf { it.isNotEmpty() }?.toList() ?: listOfNotNull(c.selectedFile)).sortedBy { it.name.lowercase() }
+                if (elegidos.isNotEmpty()) accion(elegidos.map { f -> f.name to { f.inputStream() } })
+            }
+        }
+    }
+}
+
+/**
+ * El texto de una captura, con su sitio (para «Desde capturas»): lo lee el lector de texto de Windows, en el PC y sin
+ * internet (lo hace el ayudante ApolusSesion.exe: Java no llega ahí).
+ */
+@Suppress("UNUSED_PARAMETER")
+suspend fun leerTexto(ctx: Contexto, imagen: ByteArray): com.nocheconfy.apolus.datos.Traer.Captura =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val exe = com.nocheconfy.apolus.musica.SesionWindows.ayudante() ?: throw java.io.IOException("Falta el ayudante de Apolus (ApolusSesion.exe)")
+        val f = File.createTempFile("apolus-captura", ".img")
+        try {
+            f.writeBytes(imagen)
+            val p = ProcessBuilder(exe.path, "--ocr", f.path).start()
+            val salida = p.inputStream.use { it.readBytes() }.decodeToString()
+            val error = p.errorStream.use { it.readBytes() }.decodeToString().trim()
+            if (!p.waitFor(90, java.util.concurrent.TimeUnit.SECONDS)) { p.destroy(); throw java.io.IOException("Leer esa captura tarda demasiado") }
+            if (p.exitValue() != 0) throw java.io.IOException(error.ifBlank { "No he podido leer esa captura" })
+            val j = org.json.JSONObject(salida)
+            val l = j.getJSONArray("l")
+            val trozos = (0 until l.length()).map { i ->
+                val o = l.getJSONObject(i)
+                com.nocheconfy.apolus.datos.Traer.Linea(o.optString("t"), o.optDouble("x").toFloat(), o.optDouble("y").toFloat(),
+                    o.optDouble("w").toFloat(), o.optDouble("h").toFloat())
+            }
+            com.nocheconfy.apolus.datos.Traer.Captura.dePixeles(j.getInt("w"), j.getInt("h"), trozos)
+        } finally {
+            f.delete()
+        }
+    }
+
+/** En el PC, el lector de texto ya viene con Windows: nada que preparar. */
+@Suppress("UNUSED_PARAMETER")
+fun prepararLector(ctx: Contexto) {}
+
 /** Lo que tienes copiado (para «Pegar»), si es texto. */
 fun textoCopiado(ctx: Contexto): String? = runCatching {
     java.awt.Toolkit.getDefaultToolkit().systemClipboard.getData(java.awt.datatransfer.DataFlavor.stringFlavor) as? String

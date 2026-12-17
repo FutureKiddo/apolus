@@ -176,7 +176,7 @@ private fun RielLateral(nav: Navegacion, modifier: Modifier) {
         ItemRiel(Ic.Casa, "Inicio", nav.seccion == Seccion.Inicio && enPagina == null) { nav.ir(Seccion.Inicio) }
         ItemRiel(Ic.Lupa, "Buscar", nav.seccion == Seccion.Buscar && enPagina == null) { nav.ir(Seccion.Buscar) }
         ItemRiel(Ic.Biblioteca, "Biblioteca", nav.seccion == Seccion.Biblioteca && enPagina == null) { nav.ir(Seccion.Biblioteca) }
-        ItemRiel(Ic.Persona, "Tú", nav.seccion == Seccion.Tu && enPagina == null) { nav.ir(Seccion.Tu) }
+        ItemRiel(Ic.Persona, "Tú", nav.seccion == Seccion.Tu && enPagina == null, aviso = hayPedidas()) { nav.ir(Seccion.Tu) }
         Spacer(Modifier.weight(1f))
         ItemRiel(Ic.Aparatos, "Aparatos", enPagina is Pagina.Ajuste && enPagina.sub == SubAjuste.Dispositivos) {
             nav.pila.clear()
@@ -189,7 +189,7 @@ private fun RielLateral(nav: Navegacion, modifier: Modifier) {
 }
 
 @Composable
-private fun ItemRiel(icono: ImageVector, nombre: String, activo: Boolean, alTocar: () -> Unit) {
+private fun ItemRiel(icono: ImageVector, nombre: String, activo: Boolean, aviso: Boolean = false, alTocar: () -> Unit) {
     val fondo by animateColorAsState(Color.White.copy(alpha = if (activo) 0.12f else 0f), tween(220), label = "riel")
     val tinta by animateColorAsState(if (activo) A.Texto else A.Suave, tween(160), label = "rielTinta")
     Column(
@@ -198,20 +198,21 @@ private fun ItemRiel(icono: ImageVector, nombre: String, activo: Boolean, alToca
     ) {
         Box(Modifier.size(width = 56.dp, height = 34.dp).clip(CircleShape).background(fondo), contentAlignment = Alignment.Center) {
             Icon(icono, nombre, Modifier.size(22.dp), tint = tinta)
+            if (aviso) PuntoAviso(Modifier.align(Alignment.Center).offset(x = 11.dp, y = (-10).dp), 9.dp)
         }
         Text(nombre, style = cuerpo(12, tinta, FontWeight.SemiBold), maxLines = 1, modifier = Modifier.padding(top = 4.dp))
     }
 }
 
-private enum class Estante(val nombre: String) { Listas("Listas"), Albumes("Álbumes"), Artistas("Artistas") }
-
 @Composable
 private fun BarraLateral(nav: Navegacion, estado: EstadoMusica, modifier: Modifier) {
-    val canciones by Biblioteca.canciones.collectAsState()
-    val escuchas by Escuchas.datos.collectAsState()
-    val favs by Favoritas.datos.collectAsState()
-    val guardadas by EnRed.guardadas.collectAsState()
-    var estante by remember { mutableStateOf(Estante.Listas) }
+    // «Tu biblioteca» (0.23): lo mismo que la Biblioteca del móvil (ver Estanteria.kt), en pequeño
+    var clase by remember { mutableStateOf<Clase?>(null) }
+    var buscando by remember { mutableStateOf(false) }
+    var filtro by remember { mutableStateOf("") }
+    val az = Op.bibliotecaOrden.v == "az"
+    val cosas = rememberEstanteria()
+    val vistas = remember(cosas, clase, az, filtro) { ordenarCosas(cosas, clase, az, filtro) }
     val enPagina = nav.pila.lastOrNull()
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PanelEscritorio).padding(vertical = 10.dp)) {
@@ -221,7 +222,7 @@ private fun BarraLateral(nav: Navegacion, estado: EstadoMusica, modifier: Modifi
             }
             ItemNav(Ic.Casa, "Inicio", nav.seccion == Seccion.Inicio && enPagina == null) { nav.ir(Seccion.Inicio) }
             ItemNav(Ic.Lupa, "Buscar", nav.seccion == Seccion.Buscar && enPagina == null) { nav.ir(Seccion.Buscar) }
-            ItemNav(Ic.Persona, "Tú", nav.seccion == Seccion.Tu && enPagina == null) { nav.ir(Seccion.Tu) }
+            ItemNav(Ic.Persona, "Tú", nav.seccion == Seccion.Tu && enPagina == null, aviso = hayPedidas()) { nav.ir(Seccion.Tu) }
             ItemNav(Ic.Aparatos, "Dispositivos", enPagina is Pagina.Ajuste && enPagina.sub == SubAjuste.Dispositivos) {
                 nav.pila.clear()
                 nav.abrir(Pagina.Ajuste(SubAjuste.Dispositivos))
@@ -232,102 +233,68 @@ private fun BarraLateral(nav: Navegacion, estado: EstadoMusica, modifier: Modifi
         }
         Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PanelEscritorio)) {
             Row(
-                Modifier.fillMaxWidth().clickable { nav.ir(Seccion.Biblioteca) }.padding(start = 18.dp, end = 14.dp, top = 16.dp, bottom = 10.dp),
+                Modifier.fillMaxWidth().clickable { nav.ir(Seccion.Biblioteca) }.padding(start = 18.dp, end = 10.dp, top = 14.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Ic.Biblioteca, null, Modifier.size(22.dp), tint = if (nav.seccion == Seccion.Biblioteca && enPagina == null) A.Texto else A.Suave)
                 Text("Tu biblioteca", style = cuerpo(15, A.Texto, FontWeight.Bold), modifier = Modifier.padding(start = 12.dp).weight(1f))
-                Icon(Ic.Derecha, null, Modifier.size(16.dp), tint = A.Tenue)
+                BotonIcono(Ic.Lupa, "Buscar en tu biblioteca", tam = 32.dp, iconoTam = 16.dp,
+                    fondo = if (buscando) Color.White.copy(alpha = 0.14f) else Color.Transparent) {
+                    buscando = !buscando
+                    if (!buscando) filtro = ""
+                }
+                // traer una lista de otra app, a un clic (el «+» de Spotify)
+                BotonIcono(Ic.Anadir, "Traer una lista", tam = 32.dp, iconoTam = 17.dp,
+                    fondo = if (enPagina == Pagina.Importar || enPagina == Pagina.Capturas) Color.White.copy(alpha = 0.14f) else Color.Transparent) {
+                    if (enPagina != Pagina.Importar) { nav.pila.clear(); nav.abrir(Pagina.Importar) }
+                }
             }
-            LazyRow(contentPadding = PaddingValues(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(Estante.entries.toList()) { e -> Pastilla(e.nombre, e == estante) { estante = e } }
+            Box(Modifier.padding(horizontal = 14.dp)) {
+                PastillasClase(listOf(Clase.Listas, Clase.Albumes, Clase.Artistas), clase) { clase = it }
             }
-            // cada cosa con lo suyo: lo escuchado cambia cada 15 s, y no hace falta reordenar toda tu música por eso
-            val recientes = remember(canciones) { canciones.sortedByDescending { it.anadida }.take(50) }
-            val musas = estable(remember(canciones, favs) { favs.mapNotNull { Biblioteca.cancion(it) }.sortedBy { it.titulo.lowercase() } })
-            val eco = estable(remember(canciones, escuchas) { com.nocheconfy.apolus.datos.Escuchas.eco(escuchas, 40) })
-            val olimpo = estable(remember(canciones, escuchas) { com.nocheconfy.apolus.datos.Escuchas.olimpo(escuchas, 50) })
-            val listas = remember(musas, eco, olimpo, recientes, guardadas) { listasDe(musas, eco, olimpo, recientes, guardadas) }
-            val mezclas by com.nocheconfy.apolus.datos.Mezclas.mezclas.collectAsState()
-            val guardadasMezclas = mezclas.filter { it.guardada }
-            // los álbumes y los artistas, solo si los estás viendo
-            val albumes = estable(remember(estante, canciones, escuchas) {
-                if (estante != Estante.Albumes) return@remember emptyList()
-                val ultima = HashMap<Long, Long>()
-                for ((id, e) in escuchas) Biblioteca.cancion(id)?.let { c -> ultima[c.albumId] = maxOf(ultima[c.albumId] ?: 0L, e.ultima) }
-                Biblioteca.albumes(canciones).sortedByDescending { ultima[it.id] ?: 0L }
-            })
-            val artistas = estable(remember(estante, canciones, escuchas) {
-                if (estante != Estante.Artistas) return@remember emptyList()
-                val ms = HashMap<String, Long>()
-                for ((id, e) in escuchas) Biblioteca.cancion(id)?.let { c -> ms[c.artistaPrincipal] = (ms[c.artistaPrincipal] ?: 0L) + e.ms }
-                Biblioteca.artistas(canciones).sortedByDescending { ms[it.nombre] ?: 0L }
-            })
-            LazyColumn(Modifier.weight(1f).padding(top = 8.dp), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 12.dp)) {
-                when (estante) {
-                    Estante.Listas -> {
-                        items(listas, key = { it.titulo }) { l ->
-                            ItemEstante(
-                                { IconoLista(claveApolus(l.titulo), Modifier.size(48.dp), esquinas(6)) { Mosaico(l.icono, l.color) } },
-                                l.titulo, "Lista · ${cuantas(l.canciones.size)}",
-                                (enPagina as? Pagina.Lista)?.titulo == l.titulo,
-                            ) { nav.pila.clear(); nav.abrir(Pagina.Lista(l.kicker, l.titulo, l.canciones)) }
-                        }
-                        // las mezclas que has guardado
-                        items(guardadasMezclas, key = { it.id }) { m ->
-                            ItemEstante(
-                                { PortadaMezcla(m, Modifier.size(48.dp), conNombre = false, forma = esquinas(6)) }, m.titulo, detalleLista(m),
-                                (enPagina as? Pagina.Lista)?.mezcla == m.id,
-                            ) { nav.pila.clear(); abrirMezcla(nav, m) }
-                        }
-                        item(key = "spotify") {
-                            ItemEstante({ Mosaico(Ic.Importar, Color(0xFF1FA463)) }, "Traer de Spotify", "Tus listas y tu historial", enPagina == Pagina.Spotify) {
-                                nav.pila.clear(); nav.abrir(Pagina.Spotify)
-                            }
+            if (buscando) Box(Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp)) {
+                Buscador(filtro, { filtro = it }, "Buscar en tu biblioteca", enfocar = filtro.isEmpty())
+            }
+            BarraOrden(az, { Op.bibliotecaOrden.poner(if (az) "recientes" else "az") }, null, {},
+                Modifier.padding(start = 16.dp, end = 14.dp, top = 6.dp))
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 12.dp)) {
+                items(vistas, key = { it.clave }) { c ->
+                    ItemEstante({ ImagenCosa(c, Modifier.size(48.dp)) }, c.titulo, c.detalle, c.abiertaEn(enPagina), redonda = c.redonda, fijada = c.orden == 0) {
+                        nav.pila.clear(); abrirCosa(nav, c)
+                    }
+                }
+                // (cuando ya está todo: si salieran antes, la lista se quedaría en ellas al llegar lo demás)
+                if (filtro.isBlank() && cosas.isNotEmpty()) {
+                    if (clase == null || clase == Clase.Artistas) item(key = "mas-artistas") {
+                        ItemEstante({ MasEstante(redonda = true) }, "Añadir artistas", "Búscalos y toca su corazón", false, redonda = true) {
+                            buscarArtistas(nav)
                         }
                     }
-                    Estante.Albumes -> items(albumes, key = { it.id }) { a ->
-                        ItemEstante(
-                            { Portada(a.canciones.first(), Modifier.size(48.dp), lado = 96, forma = esquinas(6)) }, a.titulo, "Álbum · ${a.artista}",
-                            (enPagina as? Pagina.Lista)?.titulo == a.titulo,
-                        ) { nav.pila.clear(); nav.abrir(Pagina.Lista(a.artista, a.titulo, a.canciones)) }
+                    if (clase != Clase.Artistas) item(key = "mas-listas") {
+                        ItemEstante({ MasEstante(redonda = false) }, "Traer una lista", "Spotify, YouTube Music, capturas…",
+                            enPagina == Pagina.Importar || enPagina == Pagina.Capturas) {
+                            nav.pila.clear(); nav.abrir(Pagina.Importar)
+                        }
                     }
-                    Estante.Artistas -> items(artistas, key = { it.nombre }) { a ->
-                        ItemEstante(
-                            { Portada(a.canciones.first(), Modifier.size(48.dp), lado = 96, forma = CircleShape) }, a.nombre, "Artista",
-                            (enPagina as? Pagina.Lista)?.titulo == a.nombre || (enPagina as? Pagina.ArtistaDeRed)?.artista?.nombre == a.nombre,
-                        ) { nav.pila.clear(); abrirArtista(nav, a.nombre, a.canciones) }
-                    }
+                }
+                if (vistas.isEmpty() && filtro.isNotBlank()) item(key = "nada") {
+                    Text("Nada con «${filtro.trim()}»", style = cuerpo(13, A.Tenue), modifier = Modifier.padding(12.dp))
                 }
             }
         }
     }
 }
 
-private class ListaLateral(val kicker: String, val titulo: String, val canciones: List<Cancion>, val icono: ImageVector, val color: Color)
-
-/** Las listas de Apolus (las mismas de Inicio): Musas, Eco, Olimpo, recién llegadas y lo guardado de internet. */
-private fun listasDe(musas: List<Cancion>, eco: List<Cancion>, olimpo: List<Cancion>, recientes: List<Cancion>, guardadas: List<Cancion>): List<ListaLateral> {
-    // (musas: tus «Me gusta», también los de internet, los de las mezclas)
-    return buildList {
-        add(ListaLateral("Tus favoritas", "Musas", musas, Ic.Corazon, Color(0xFFE5486A)))
-        if (eco.isNotEmpty()) add(ListaLateral("Escuchadas hace poco", "Eco", eco, Ic.Historial, Color(0xFF8E6CF0)))
-        if (olimpo.isNotEmpty()) add(ListaLateral("Tus más escuchadas", "Olimpo", olimpo, Ic.Barras, Color(0xFFF5A524)))
-        if (recientes.isNotEmpty()) add(ListaLateral("Lo nuevo", "Recién llegadas", recientes, Ic.Nota, Color(0xFF2DD4BF)))
-        if (guardadas.isNotEmpty()) add(ListaLateral("De internet", EnRed.CARPETA, guardadas, Ic.Descargar, Color(0xFF34D399)))
+/** El «+» de «Añadir artistas» y «Traer una lista». */
+@Composable
+private fun MasEstante(redonda: Boolean) {
+    Box(Modifier.size(48.dp).clip(if (redonda) CircleShape else esquinas(6)).background(Color.White.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
+        Icon(Ic.Anadir, null, Modifier.size(20.dp), tint = A.Texto)
     }
 }
 
 @Composable
-private fun Mosaico(icono: ImageVector, color: Color) {
-    Box(
-        Modifier.size(48.dp).clip(esquinas(6)).background(Brush.linearGradient(listOf(color, lerp(color, Color.Black, 0.55f)))),
-        contentAlignment = Alignment.Center,
-    ) { Icon(icono, null, Modifier.size(22.dp), tint = Color.White) }
-}
-
-@Composable
-private fun ItemNav(icono: ImageVector, nombre: String, activo: Boolean, alTocar: () -> Unit) {
+private fun ItemNav(icono: ImageVector, nombre: String, activo: Boolean, aviso: Boolean = false, alTocar: () -> Unit) {
     val encima = remember { MutableInteractionSource() }
     val hover by encima.collectIsHoveredAsState()
     val fondo by animateColorAsState(
@@ -342,6 +309,8 @@ private fun ItemNav(icono: ImageVector, nombre: String, activo: Boolean, alTocar
     ) {
         Icon(icono, null, Modifier.size(22.dp), tint = tintaIcono)
         Text(nombre, style = cuerpo(15, tinta, FontWeight.Bold), modifier = Modifier.padding(start = 16.dp).weight(1f))
+        // alguien te quiere añadir (tus amigos están en «Tú»)
+        if (aviso) PuntoAviso(Modifier.padding(end = 8.dp), 9.dp)
         // la sección en la que estás lleva un punto, que aparece desde pequeño
         AnimatedVisibility(activo, enter = fadeIn(tween(160)) + scaleIn(tween(260, easing = Salida), initialScale = 0.4f),
             exit = fadeOut(tween(120)) + scaleOut(tween(160), targetScale = 0.4f)) {
@@ -351,7 +320,10 @@ private fun ItemNav(icono: ImageVector, nombre: String, activo: Boolean, alTocar
 }
 
 @Composable
-private fun ItemEstante(imagen: @Composable () -> Unit, titulo: String, detalle: String, activo: Boolean, alTocar: () -> Unit) {
+private fun ItemEstante(
+    imagen: @Composable () -> Unit, titulo: String, detalle: String, activo: Boolean, redonda: Boolean = false, fijada: Boolean = false,
+    alTocar: () -> Unit,
+) {
     val encima = remember { MutableInteractionSource() }
     val hover by encima.collectIsHoveredAsState()
     val fondo by animateColorAsState(
@@ -364,8 +336,11 @@ private fun ItemEstante(imagen: @Composable () -> Unit, titulo: String, detalle:
     ) {
         imagen()
         Column(Modifier.padding(start = 12.dp)) {
-            Text(titulo, style = cuerpo(15, A.Texto, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(detalle, style = cuerpo(13, A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(titulo, style = cuerpo(15, if (activo) A.Acento else A.Texto, FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (fijada) Icon(Ic.Fijada, "Fijada", Modifier.padding(end = 5.dp).size(12.dp), tint = A.Acento)
+                Text(detalle, style = cuerpo(13, A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
     }
 }
@@ -407,7 +382,7 @@ private fun BarraReproductor(nav: Navegacion, estado: EstadoMusica, compacta: Bo
                     }
                 }
                 BotonCorazon(c, alto = if (tactil) 44.dp else 36.dp, fondo = Color.Transparent)
-                if (!compacta) BotonGuardar(c, tam = if (tactil) 44.dp else 36.dp)
+                if (!compacta) BotonGuardar(c, tam = if (tactil) 44.dp else 36.dp, sinMarca = true)
             }
         }
         // los mandos y el tiempo
@@ -431,24 +406,41 @@ private fun BarraReproductor(nav: Navegacion, estado: EstadoMusica, compacta: Bo
                 Text(tiempo(estado.duracion), style = cuerpo(12, A.Suave), modifier = Modifier.width(46.dp))
             }
         }
-        // letra, cola, panel, volumen y pantalla grande
-        Row(Modifier.weight(if (compacta) 0.26f else 0.3f), horizontalArrangement = Arrangement.spacedBy(if (tactil) 2.dp else 6.dp, Alignment.End),
-            verticalAlignment = Alignment.CenterVertically) {
-            IconoBarra(Ic.Letra, "Letra") { if (c != null) { nav.vista = Vista.Letra; nav.reproductor = true } }
-            IconoBarra(Ic.Cola, "Cola") { if (c != null) { nav.vista = Vista.Cola; nav.reproductor = true } }
-            if (conBotonPanel) IconoBarra(Ic.Panel, "Panel «Sonando»", activo = nav.panelSonando) { nav.panelSonando = !nav.panelSonando }
-            val lab by com.nocheconfy.apolus.sonido.Laboratorio.ajustes.collectAsState()
-            if (!compacta) IconoBarra(Ic.Ecualizador, "Laboratorio de sonido", activo = lab.algo || nav.pila.lastOrNull() == Pagina.Sonido) {
-                if (nav.pila.lastOrNull() == Pagina.Sonido) nav.pila.removeAt(nav.pila.lastIndex) else nav.abrir(Pagina.Sonido)
+        // letra, cola, panel, volumen, minirreproductor y pantalla grande. Si no cabe todo (la ventana de 1280 px), primero
+        // se juntan los iconos y se acorta la barra del volumen; si aun así no, fuera el laboratorio y luego el panel
+        BoxWithConstraints(Modifier.weight(if (compacta) 0.26f else 0.3f), contentAlignment = Alignment.CenterEnd) {
+            val lado = if (tactil) 46.dp else 36.dp
+            val barraMin = if (tactil) 0.dp else 64.dp
+            val conMini = com.nocheconfy.apolus.plataforma.Dispositivo.escritorio
+            // letra, cola, aparatos y pantalla grande; más el minirreproductor y el icono del volumen
+            val fijos = 4 + (if (conMini) 1 else 0) + (if (!tactil) 1 else 0)
+            fun iconos(r: RepartoBarra) = fijos + (if (r.lab) 1 else 0) + (if (r.panel) 1 else 0)
+            val quiere = RepartoBarra(if (tactil) 2.dp else 6.dp, lab = !compacta, panel = conBotonPanel)
+            val reparto = listOf(quiere, quiere.copy(hueco = 2.dp), quiere.copy(hueco = 2.dp, lab = false))
+                .firstOrNull { r -> (lado + r.hueco) * iconos(r) + barraMin <= maxWidth } ?: RepartoBarra(2.dp, lab = false, panel = false)
+            val barra = (maxWidth - (lado + reparto.hueco) * iconos(reparto)).coerceIn(barraMin, 104.dp)
+            Row(horizontalArrangement = Arrangement.spacedBy(reparto.hueco, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                IconoBarra(Ic.Letra, "Letra") { if (c != null) { nav.vista = Vista.Letra; nav.reproductor = true } }
+                IconoBarra(Ic.Cola, "Cola") { if (c != null) { nav.vista = Vista.Cola; nav.reproductor = true } }
+                if (reparto.panel) IconoBarra(Ic.Panel, "Panel «Sonando»", activo = nav.panelSonando) { nav.panelSonando = !nav.panelSonando }
+                val lab by com.nocheconfy.apolus.sonido.Laboratorio.ajustes.collectAsState()
+                if (reparto.lab) IconoBarra(Ic.Ecualizador, "Laboratorio de sonido", activo = lab.algo || nav.pila.lastOrNull() == Pagina.Sonido) {
+                    if (nav.pila.lastOrNull() == Pagina.Sonido) nav.pila.removeAt(nav.pila.lastIndex) else nav.abrir(Pagina.Sonido)
+                }
+                val ctl by com.nocheconfy.apolus.enlace.Enlace.controlando.collectAsState()
+                IconoBarra(Ic.Aparatos, "Escuchar en", activo = ctl != null, acento = if (ctl != null) A.Verde else null) { PanelAparatos.abierto = true }
+                // la tablet tiene sus botones de volumen
+                if (!tactil) Volumen(barra)
+                // el minirreproductor: solo en el PC (una ventanita aparte, siempre encima; ver Mini.kt)
+                if (conMini) IconoBarra(Ic.Mini, "Minirreproductor", activo = MiniReproductor.abierto) { MiniReproductor.abierto = !MiniReproductor.abierto }
+                IconoBarra(Ic.Ampliar, "Reproductor a pantalla completa") { if (c != null) { nav.vista = Vista.Reproductor; nav.reproductor = true } }
             }
-            val ctl by com.nocheconfy.apolus.enlace.Enlace.controlando.collectAsState()
-            IconoBarra(Ic.Aparatos, "Escuchar en", activo = ctl != null, acento = if (ctl != null) A.Verde else null) { PanelAparatos.abierto = true }
-            // la tablet tiene sus botones de volumen
-            if (!tactil) Volumen()
-            IconoBarra(Ic.Ampliar, "Reproductor a pantalla completa") { if (c != null) { nav.vista = Vista.Reproductor; nav.reproductor = true } }
         }
     }
 }
+
+/** Cómo se reparten los iconos de la derecha de la barra: el hueco entre ellos y si caben el laboratorio y el panel. */
+private data class RepartoBarra(val hueco: Dp, val lab: Boolean, val panel: Boolean)
 
 /** Un icono de la barra: gris, blanco al pasar el ratón; si está activo, blanco (o [acento]) con un punto debajo. */
 @Composable
@@ -505,7 +497,7 @@ internal fun BarraFina(fraccion: Float, modifier: Modifier = Modifier, alArrastr
 }
 
 @Composable
-internal fun Volumen() {
+internal fun Volumen(barra: Dp = 104.dp) {
     // mandando otro aparato: su volumen (el del móvil, el de la tablet)
     val ctl by com.nocheconfy.apolus.enlace.Enlace.controlando.collectAsState()
     val aparatos by com.nocheconfy.apolus.enlace.Enlace.aparatos.collectAsState()
@@ -518,7 +510,7 @@ internal fun Volumen() {
     IconoBarra(if (v <= 0.001f) Ic.Mudo else Ic.Volumen, if (v <= 0.001f) "Quitar el silencio" else "Silenciar") {
         if (v > 0.001f) { antes = v; poner(0f) } else poner(antes.coerceAtLeast(0.2f))
     }
-    BarraFina(v, Modifier.width(104.dp)) { poner(it) }
+    BarraFina(v, Modifier.width(barra)) { poner(it) }
 }
 
 // ---------------------------------------------------------------- el panel «Sonando»
@@ -593,7 +585,7 @@ private fun PanelSonando(nav: Navegacion, estado: EstadoMusica, modifier: Modifi
 @Composable
 private fun SobreElArtista(c: Cancion, nav: Navegacion) {
     val nombre = c.artistaPrincipal
-    val perfil by produceState<com.nocheconfy.apolus.red.PerfilArtista?>(null, nombre) { value = perfilPorNombre(nombre) }
+    val perfil by produceState<com.nocheconfy.apolus.red.PerfilArtista?>(null, nombre) { if (!com.nocheconfy.apolus.datos.Demo.si) value = perfilPorNombre(nombre) }
     val todas by Biblioteca.canciones.collectAsState()
     val tuyas = remember(todas, nombre) {
         val n = Biblioteca.normal(nombre)

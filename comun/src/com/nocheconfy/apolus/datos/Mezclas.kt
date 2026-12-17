@@ -47,7 +47,33 @@ object Mezclas {
         val guardada: Boolean = false,
         /** de qué sale (la onda o el artista), para saber qué hay que rehacer */
         val de: String = "",
-    )
+        /** en una traída: «album» o «lista» si lo has dicho tú; vacío = se adivina ([esAlbum]) */
+        val clase: String = "",
+    ) {
+        /**
+         * Si una lista traída es en realidad un álbum, un EP o un sencillo (para que no cuente como lista): los álbumes
+         * de Spotify o de YouTube Music, o una lista cuyas canciones son todas del mismo disco y que se llama como él.
+         */
+        val esAlbum: Boolean get() = when {
+            tipo != "spotify" -> false
+            clase.isNotEmpty() -> clase == "album"
+            de.startsWith("spotify:album:") || de.startsWith("youtube:lista:OLAK5uy_") -> true
+            else -> {
+                val discos = canciones.map { Biblioteca.normal(it.album) }.distinct()
+                val t = Biblioteca.normal(titulo)
+                // todas del mismo disco y la lista se llama como él; o un sencillo: una canción y la lista se llama como ella
+                (discos.size == 1 && discos[0].isNotBlank() && (t == discos[0] || t.startsWith(discos[0] + " "))) ||
+                    (canciones.size == 1 && t == Biblioteca.normal(canciones[0].titulo))
+            }
+        }
+
+        /** «Álbum», «EP» o «Sencillo», por cuántas canciones tiene (como los cuenta Spotify). */
+        val claseAlbum: String get() = when {
+            canciones.size <= 3 -> "Sencillo"
+            canciones.size <= 6 -> "EP"
+            else -> "Álbum"
+        }
+    }
 
     /** Un género que se puede marcar: su nombre y lo que se busca en YouTube Music. */
     data class Onda(val nombre: String, val busqueda: String = nombre.lowercase())
@@ -88,6 +114,10 @@ object Mezclas {
     /** Cuándo toca la próxima renovación. */
     fun proxima(): Long = _renovada.value + cada
 
+    /** Si ya se han leído las guardadas (hasta entonces parece que no tienes ninguna). */
+    @Volatile var leida = false
+        private set
+
     fun cargar(ctx: Contexto) {
         if (archivo != null) return
         // las canciones de tu música se guardan por su número: hasta que no está leída tu biblioteca no se encuentran
@@ -98,7 +128,7 @@ object Mezclas {
         }
         val f = File(ctx.filesDir, "mezclas.json")
         archivo = f
-        if (!f.exists()) return
+        if (!f.exists()) { leida = true; return }
         runCatching {
             val j = JSONObject(f.readText())
             _renovada.value = j.optLong("renovada")
@@ -113,10 +143,11 @@ object Mezclas {
                 val canciones = (0 until cs.length()).mapNotNull { k -> cs.getJSONObject(k).let { x -> if (x.has("l")) Biblioteca.cancion(x.getLong("l")) else EnRed.leer(x) } }
                 if (canciones.isEmpty()) null
                 else Mezcla(o.getString("id"), o.getString("tipo"), o.getString("k"), o.getString("t"), o.optString("d"), canciones,
-                    o.optLong("creada"), o.optBoolean("g"), o.optString("de"))
+                    o.optLong("creada"), o.optBoolean("g"), o.optString("de"), o.optString("cl"))
             }
             for (m in _mezclas.value) EnRed.recordar(m.canciones)
         }
+        leida = true
     }
 
     /** Lee lo guardado y, por detrás, renueva si toca (sigue aunque cierres la pantalla). */
@@ -147,6 +178,12 @@ object Mezclas {
         guardar()
     }
 
+    /** Una traída cuenta como álbum («album») o como lista («lista»): lo eliges tú en su página. */
+    fun ponerClase(id: String, clase: String) {
+        _mezclas.value = _mezclas.value.map { if (it.id == id) it.copy(clase = clase) else it }
+        guardar()
+    }
+
     fun quitar(id: String) {
         _mezclas.value = _mezclas.value.filter { it.id != id }
         guardar()
@@ -160,7 +197,9 @@ object Mezclas {
         Biblioteca.cargada.first { it }
         cargar(ctx)
         EnRed.recordar(m.canciones)
-        _mezclas.value = _mezclas.value.filter { !(it.tipo == m.tipo && it.de == m.de) } + m.copy(guardada = true)
+        // (si ya la tenías y dijiste si era un álbum o una lista, se queda como dijiste)
+        val antes = _mezclas.value.firstOrNull { it.tipo == m.tipo && it.de == m.de }
+        _mezclas.value = _mezclas.value.filter { !(it.tipo == m.tipo && it.de == m.de) } + m.copy(guardada = true, clase = antes?.clase ?: m.clase)
         guardar()
     }
 
@@ -172,7 +211,7 @@ object Mezclas {
      * no hay internet, se quedan las de antes.
      */
     suspend fun renovar(forzar: Boolean = false) = cerrojo.withLock {
-        if (!Red.disponible) return@withLock
+        if (!Red.disponible || Demo.si) return@withLock
         val vivas = _mezclas.value.filter { !it.guardada }
         val toca = forzar || vivas.isEmpty() || System.currentTimeMillis() >= proxima()
         if (!toca) {
@@ -386,7 +425,7 @@ object Mezclas {
             .put("propuestas", JSONArray().apply { for (p in propuestas) put(JSONArray(p.toList())) })
             .put("mezclas", JSONArray().apply {
                 for (m in _mezclas.value) put(JSONObject().put("id", m.id).put("tipo", m.tipo).put("k", m.kicker).put("t", m.titulo).put("d", m.detalle)
-                    .put("creada", m.creada).put("g", m.guardada).put("de", m.de)
+                    .put("creada", m.creada).put("g", m.guardada).put("de", m.de).put("cl", m.clase)
                     .put("c", JSONArray().apply { for (c in m.canciones) put(if (c.red != null) EnRed.json(c) else JSONObject().put("l", c.id)) }))
             })
         ambito.launch {

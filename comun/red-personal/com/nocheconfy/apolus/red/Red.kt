@@ -6,6 +6,7 @@ package com.nocheconfy.apolus.red
 import com.nocheconfy.apolus.datos.Cancion
 import com.nocheconfy.apolus.datos.EnRed
 import com.nocheconfy.apolus.datos.Biblioteca
+import com.nocheconfy.apolus.datos.Ia
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -38,6 +39,8 @@ import org.schabi.newpipe.extractor.localization.Localization
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo
 import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.search.SearchInfo
+import org.schabi.newpipe.extractor.services.youtube.InnertubeClientRequestInfo
+import org.schabi.newpipe.extractor.services.youtube.ItagItem
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeSearchQueryHandlerFactory
 import org.schabi.newpipe.extractor.stream.AudioTrackType
@@ -379,6 +382,56 @@ object Red {
         }
     }
 
+    /**
+     * Una lista pública (o «no listada») de YouTube o de YouTube Music por su enlace: «Compartir › Copiar enlace» en la
+     * app de YouTube Music («music.youtube.com/playlist?list=…») o en YouTube («…watch?v=…&list=…»). Sus canciones
+     * ya son de aquí: no hay que buscarlas. Un álbum de YouTube Music (OLAK5uy_…) llega con su nombre y su portada.
+     */
+    suspend fun listaYoutube(enlace: String, maximo: Int = 200): ListaRed = withContext(Dispatchers.IO) {
+        val id = idListaYoutube(enlace)
+            ?: enlace.trim().takeIf { it.startsWith("http") && (it.contains("youtu.be") || it.contains("goo.gl")) }?.let { idListaYoutube(seguir(it)) }
+            ?: throw FalloRed("Ese enlace no es de una lista de YouTube Music ni de YouTube")
+        if (id == "LM" || id == "LL" || id == "WL")
+            throw FalloRed("Esa es tu lista privada («Me gusta» o «Ver más tarde»): hazla pública o copia sus canciones a una lista tuya")
+        iniciar()
+        val yt = ServiceList.YouTube
+        val url = "https://www.youtube.com/playlist?list=$id"
+        try {
+            val info = PlaylistInfo.getInfo(yt, url)
+            val items = info.relatedItems.toMutableList()
+            var pagina: Page? = info.nextPage
+            while (Page.isValid(pagina) && items.size < maximo) {
+                val mas = PlaylistInfo.getMoreItems(yt, url, pagina)
+                items += mas.items
+                pagina = mas.nextPage
+            }
+            val album = id.startsWith("OLAK5uy_")
+            val nombre = info.name.orEmpty().replace(Regex("""^(Album|Álbum|EP|Single|Sencillo) [-·] """), "").ifBlank { "Lista de YouTube" }
+            val autor = artistaDe(info.uploaderName.orEmpty())
+            val portada = info.thumbnails.maxByOrNull { it.height }?.url
+            val canciones = items.filterIsInstance<StreamInfoItem>().take(maximo)
+                .mapNotNull { cancionDe(it, esVideo = !it.uploaderName.orEmpty().endsWith(" - Topic")) }
+                .distinctBy { it.id }
+                .mapIndexed { i, c ->
+                    if (!album) c
+                    else c.copy(album = nombre, albumId = EnRed.albumIdDe(nombre, autor.ifBlank { c.artista }), portadaUrl = portada ?: c.portadaUrl, pista = i + 1)
+                }
+            if (canciones.isEmpty()) throw FalloRed("Esa lista está vacía o es privada")
+            ListaRed(id, nombre, autor, portada, canciones, album, cortada = items.size > maximo || Page.isValid(pagina))
+        } catch (e: FalloRed) {
+            throw e
+        } catch (e: Exception) {
+            throw FalloRed(if (e is org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException) "Esa lista no existe o es privada" else mensaje(e), e)
+        }
+    }
+
+    /** «…playlist?list=PL…&si=…», «…watch?v=…&list=…», «music.youtube.com/browse/VLPL…» → «PL…». */
+    private fun idListaYoutube(texto: String): String? {
+        if (!texto.contains("youtu", ignoreCase = true)) return null
+        Regex("""[?&]list=([A-Za-z0-9_-]{2,})""").find(texto)?.let { return it.groupValues[1] }
+        return Regex("""youtube\.com/browse/VL([A-Za-z0-9_-]{10,})""").find(texto)?.groupValues?.get(1)
+    }
+
     /** Los vídeos públicos de un canal, convertidos a canciones con el ID del vídeo como fuente original. */
     suspend fun canal(url: String): CanalRed = withContext(Dispatchers.IO) {
         iniciar()
@@ -413,11 +466,175 @@ object Red {
     /**
      * El audio de un vídeo (espera a internet: solo desde un hilo de fondo). [calidad]: «alta» (Opus, el mejor) o
      * «ahorro» (el más ligero que suene bien). Se recuerda hasta poco antes de que caduque.
+     *
+     * Primero, con una sola petición (la del reproductor de YouTube para el visor de Apple, que da el audio sin
+     * cifrar): 0,25 s. Si no sale (restricción de edad, no está en tu país…), lo de siempre de NewPipe, que hace cinco
+     * peticiones (1–2 s, más en el móvil) y cuyas direcciones YouTube rechazaba a menudo pasado el primer mega (la
+     * canción se cortaba al minuto). Si una dirección directa falla, la siguiente vez de esa canción va por NewPipe.
      */
     fun audio(video: String, calidad: String): AudioRed {
         val clave = "$video|$calidad"
         audios[clave]?.takeIf { it.caduca > System.currentTimeMillis() }?.let { return it }
         iniciar()
+        if (video !in sinDirecto) {
+            val directo = try { audioDirecto(video, calidad) } catch (e: Exception) { null }
+            if (directo != null) {
+                audios[clave] = directo
+                porDirecto += video
+                mirarIa(video)
+                return directo
+            }
+        }
+        val a = audioNewPipe(video, calidad)
+        audios[clave] = a
+        porDirecto -= video
+        mirarIa(video)
+        return a
+    }
+
+    /** Las preguntas a YouTube por la etiqueta de IA, de una en una y por detrás (no retrasan nada). */
+    private val miradorIa = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "apolus-red-ia").apply { isDaemon = true } }
+
+    /** Si hace falta, pregunta a YouTube si [video] lleva su etiqueta «Creado con IA» (ver Ia). */
+    private fun mirarIa(video: String) {
+        if (!Ia.hayQueMirar(video)) return
+        miradorIa.execute { Ia.conEtiqueta(video, runCatching { etiquetaIa(video) }.getOrNull()) }
+    }
+
+    /**
+     * La etiqueta «Cómo se ha hecho» de YouTube si dice que la canción está hecha o alterada con IA («Made with AI»),
+     * "" si no la lleva. Es la petición «next» de la web, pero con una máscara de campos que deja solo esa etiqueta:
+     * ~1 KB en vez de ~400 KB. Se pide en inglés para entenderla siempre igual.
+     */
+    private fun etiquetaIa(video: String): String? {
+        iniciar()
+        val loc = Localization("en", "US")
+        val cliente = JSONObject().put("clientName", "WEB").put("clientVersion", YoutubeParsingHelper.getClientVersion())
+            .put("hl", "en").put("gl", NewPipe.getPreferredContentCountry().countryCode).put("platform", "DESKTOP").put("utcOffsetMinutes", 0)
+        val cuerpo = JSONObject()
+            .put("context", JSONObject().put("client", cliente)
+                .put("request", JSONObject().put("internalExperimentFlags", org.json.JSONArray()).put("useSsl", true))
+                .put("user", JSONObject().put("lockedSafetyMode", false)))
+            .put("videoId", video).put("contentCheckOk", true).put("racyCheckOk", true)
+        val cab = HashMap(YoutubeParsingHelper.getYouTubeHeaders())
+        cab["X-Goog-FieldMask"] = listOf("engagementPanels.engagementPanelSectionListRenderer.content.structuredDescriptionContentRenderer.items.howThisWasMadeSectionViewModel")
+        val resp = NewPipe.getDownloader().postWithContentTypeJson(YoutubeParsingHelper.YOUTUBEI_V1_URL + "next?prettyPrint=false",
+            cab, cuerpo.toString().toByteArray(Charsets.UTF_8), loc)
+        if (resp.responseCode() != 200) return null
+        val paneles = JSONObject(resp.responseBody()).optJSONArray("engagementPanels") ?: return ""
+        for (i in 0 until paneles.length()) {
+            val items = paneles.optJSONObject(i)?.optJSONObject("engagementPanelSectionListRenderer")?.optJSONObject("content")
+                ?.optJSONObject("structuredDescriptionContentRenderer")?.optJSONArray("items") ?: continue
+            for (k in 0 until items.length()) {
+                val h = items.optJSONObject(k)?.optJSONObject("howThisWasMadeSectionViewModel") ?: continue
+                val cabecera = h.optJSONObject("bodyHeader")?.optString("content").orEmpty()
+                val texto = h.optJSONObject("bodyText")?.optString("content").orEmpty()
+                // la misma sección dice también «Grabado con una cámara» (lo contrario): solo cuenta si habla de IA
+                val ia = Regex("""\bAI\b|synthetic|altered|generated""", RegexOption.IGNORE_CASE).containsMatchIn("$cabecera $texto")
+                return if (ia) (if (Regex("""\bAI\b""").containsMatchIn(cabecera)) "Creada con IA" else "Sonido alterado o generado") else ""
+            }
+        }
+        return ""
+    }
+
+    /** Las canciones cuya dirección directa ha fallado: la próxima vez, por NewPipe (y al revés). */
+    private val sinDirecto = ConcurrentHashMap.newKeySet<String>()
+    /** Las que tienen ahora una dirección sacada por el camino directo. */
+    private val porDirecto = ConcurrentHashMap.newKeySet<String>()
+
+    /** El «visitorData» del cliente del visor de Apple: se pide una vez y vale para muchas canciones. */
+    @Volatile private var visitante: String? = null
+    @Volatile private var visitanteHasta = 0L
+
+    private fun visitanteVision(info: InnertubeClientRequestInfo, loc: Localization, pais: ContentCountry, cab: Map<String, List<String>>): String {
+        visitante?.takeIf { System.currentTimeMillis() < visitanteHasta }?.let { return it }
+        val v = YoutubeParsingHelper.getVisitorDataFromInnertube(info, loc, pais, cab, YoutubeParsingHelper.YOUTUBEI_V1_URL, null, false)
+        visitante = v
+        visitanteHasta = System.currentTimeMillis() + 6 * 3600_000L
+        return v
+    }
+
+    /**
+     * Al abrir la app, en segundo plano: deja listo lo que necesita la primera canción (NewPipe y el visitorData), para
+     * que al tocarla baste una petición.
+     */
+    fun calentar() {
+        Thread({
+            runCatching {
+                iniciar()
+                val loc = NewPipe.getPreferredLocalization()
+                val agente = YoutubeParsingHelper.getVisionOsUserAgent(loc)
+                visitanteVision(InnertubeClientRequestInfo.ofVisionOsClient(), loc, NewPipe.getPreferredContentCountry(),
+                    mapOf("User-Agent" to listOf(agente), "X-Goog-Api-Format-Version" to listOf("2")))
+            }
+        }, "apolus-red-calentar").apply { isDaemon = true }.start()
+    }
+
+    /** El audio con una sola petición «player» del cliente VISIONOS (lo mismo que pide NewPipe, sin lo demás). */
+    private fun audioDirecto(video: String, calidad: String): AudioRed? {
+        val loc = NewPipe.getPreferredLocalization()
+        val pais = NewPipe.getPreferredContentCountry()
+        val info = InnertubeClientRequestInfo.ofVisionOsClient()
+        val agente = YoutubeParsingHelper.getVisionOsUserAgent(loc)
+        val cab = mapOf("User-Agent" to listOf(agente), "X-Goog-Api-Format-Version" to listOf("2"))
+        info.clientInfo.visitorData = visitanteVision(info, loc, pais, cab)
+        val cpn = YoutubeParsingHelper.generateContentPlaybackNonce()
+        val ci = info.clientInfo
+        val di = info.deviceInfo
+        val cliente = JSONObject().put("clientName", ci.clientName).put("clientVersion", ci.clientVersion)
+        ci.clientScreen?.let { cliente.put("clientScreen", it) }
+        di.platform?.let { cliente.put("platform", it) }
+        ci.visitorData?.let { cliente.put("visitorData", it) }
+        di.deviceMake?.let { cliente.put("deviceMake", it) }
+        di.deviceModel?.let { cliente.put("deviceModel", it) }
+        di.osName?.let { cliente.put("osName", it) }
+        di.osVersion?.let { cliente.put("osVersion", it) }
+        cliente.put("hl", loc.localizationCode).put("gl", pais.countryCode).put("utcOffsetMinutes", 0)
+        val cuerpo = JSONObject()
+            .put("context", JSONObject().put("client", cliente)
+                .put("request", JSONObject().put("internalExperimentFlags", org.json.JSONArray()).put("useSsl", true))
+                .put("user", JSONObject().put("lockedSafetyMode", false)))
+            .put("videoId", video).put("cpn", cpn).put("contentCheckOk", true).put("racyCheckOk", true)
+        val url = YoutubeParsingHelper.YOUTUBEI_V1_GAPIS_URL + "player?prettyPrint=false&t=" +
+            YoutubeParsingHelper.generateTParameter() + "&id=" + video
+        val resp = NewPipe.getDownloader().postWithContentTypeJson(url, cab, cuerpo.toString().toByteArray(Charsets.UTF_8), loc)
+        if (resp.responseCode() != 200) return null
+        val r = JSONObject(resp.responseBody())
+        // no se puede (edad, país…): NewPipe lo intenta con sus otros caminos y, si no, dice el porqué
+        if (r.optJSONObject("playabilityStatus")?.optString("status") != "OK") return null
+        // a veces YouTube contesta con otro vídeo («no disponible en esta app»)
+        val detalles = r.optJSONObject("videoDetails") ?: return null
+        if (detalles.optString("videoId") != video) return null
+        val formatos = r.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats") ?: return null
+        val todos = (0 until formatos.length()).mapNotNull { formatos.optJSONObject(it) }
+            .filter { it.optString("mimeType").startsWith("audio/") && it.optString("url").isNotBlank() && !it.optBoolean("isDrc") }
+        // el audio original (no el doblado por la IA de YouTube): con varias pistas, la que va por defecto
+        val originales = todos.filter { it.optJSONObject("audioTrack")?.optBoolean("audioIsDefault", true) != false }.ifEmpty { todos }
+        if (originales.isEmpty()) return null
+        fun kbps(f: JSONObject): Int = runCatching { ItagItem.getItag(f.getInt("itag")).averageBitrate }.getOrDefault(0)
+            .takeIf { it > 0 } ?: (f.optInt("averageBitrate", f.optInt("bitrate")) / 1000)
+        val elegido = if (calidad == "ahorro") {
+            originales.filter { kbps(it) > 0 }.minByOrNull { abs(kbps(it) - 64) } ?: originales.first()
+        } else {
+            originales.filter { it.optString("mimeType").startsWith("audio/webm") }.maxByOrNull { kbps(it) }
+                ?: originales.maxBy { kbps(it) }
+        }
+        val direccion = elegido.getString("url")
+        // con el parámetro «n» haría falta el reproductor de JavaScript de YouTube: eso ya lo hace NewPipe
+        if (Regex("""[?&]n=""").containsMatchIn(direccion)) return null
+        val caduca = Regex("""[?&]expire=(\d+)""").find(direccion)?.groupValues?.get(1)?.toLongOrNull()?.let { it * 1000 - 30 * 60_000 }
+            ?: (System.currentTimeMillis() + 3 * 3600_000)
+        Ia.deDescripcion(video, detalles.optString("shortDescription"))
+        return AudioRed(
+            url = "$direccion&cpn=$cpn", agente = agente,
+            mime = if (elegido.optString("mimeType").startsWith("audio/mp4")) "audio/mp4" else "audio/webm",
+            kbps = kbps(elegido), tam = elegido.optString("contentLength").toLongOrNull() ?: -1,
+            album = albumDeDescripcion(detalles.optString("shortDescription")), caduca = caduca,
+        )
+    }
+
+    /** El audio por el camino de NewPipe (todas sus peticiones): para lo que el directo no puede. */
+    private fun audioNewPipe(video: String, calidad: String): AudioRed {
         val info = try {
             StreamInfo.getInfo(ServiceList.YouTube, "https://www.youtube.com/watch?v=$video")
         } catch (e: Exception) {
@@ -434,21 +651,25 @@ object Red {
                 ?: originales.maxBy { it.averageBitrate }
         }
         val url = elegido.content
-        val agente = if (YoutubeParsingHelper.isVisionOsStreamingUrl(url)) YoutubeParsingHelper.getVisionOsUserAgent(null) else NAVEGADOR
+        // el mismo «navegador» con el que se pidió (con el país de la app, como en la petición)
+        val agente = if (YoutubeParsingHelper.isVisionOsStreamingUrl(url)) YoutubeParsingHelper.getVisionOsUserAgent(NewPipe.getPreferredLocalization()) else NAVEGADOR
         val caduca = Regex("""[?&]expire=(\d+)""").find(url)?.groupValues?.get(1)?.toLongOrNull()?.let { it * 1000 - 30 * 60_000 }
             ?: (System.currentTimeMillis() + 3 * 3600_000)
-        val a = AudioRed(
+        Ia.deDescripcion(video, sinHtml(info.description?.content().orEmpty().replace("<br>", "\n")))
+        return AudioRed(
             url = url, agente = agente, mime = if (elegido.format == MediaFormat.M4A) "audio/mp4" else "audio/webm",
             kbps = elegido.averageBitrate.coerceAtLeast(0), tam = elegido.itagItem?.contentLength ?: -1,
             album = albumDeDescripcion(info.description?.content().orEmpty()), caduca = caduca,
         )
-        audios[clave] = a
-        return a
     }
 
-    /** Para cuando YouTube rechaza una dirección (ha caducado antes de tiempo): la próxima vez se pide otra. */
+    /**
+     * Para cuando YouTube rechaza una dirección (ha caducado antes de tiempo): la próxima vez se pide otra, y por el
+     * otro camino (si falló la directa, por NewPipe; si falló la de NewPipe, otra vez la directa).
+     */
     fun olvidarAudio(video: String) {
         audios.keys.removeIf { it.startsWith("$video|") }
+        if (porDirecto.remove(video)) sinDirecto += video else sinDirecto -= video
     }
 
     // ------------------------------------------------------------ de lo de YouTube a lo de Apolus
@@ -481,7 +702,8 @@ object Red {
         .replace(CANAL_OFICIAL, "").trim()
 
     /** «Artista - Título» en un vídeo que no ha subido el artista (un sello, un canal de música). */
-    private val DE_OTRO = Regex("""^([^\-–—|]{2,40}?)\s+[-–—]\s+(.{2,})$""")
+    // (el artista puede llevar un guion pegado: «M-Clan - Carolina»; se corta en el primer guion con espacios)
+    private val DE_OTRO = Regex("""^([^|]{2,40}?)\s+[-–—]\s+(.{2,})$""")
 
     /** «Cuestiones - Live from NPR's Tiny Desk»: lo de después del guion es la versión, no el título. */
     private val NO_ES_ARTISTA = Regex("""^(live|en vivo|en directo|ac[uú]stic|remaster|versi[oó]n|remix|session|sesi[oó]n|from|desde|ft\.|feat)""", RegexOption.IGNORE_CASE)
@@ -494,9 +716,15 @@ object Red {
         RegexOption.IGNORE_CASE,
     )
 
+    /** «Quiero Tener Tu Presencia - Videoclip», «Julieta | Video Oficial»: lo de detrás no es del título. */
+    private val COLA_VIDEO = Regex(
+        """\s+[-–—|]\s+(videoclip|v[ií]deo\s*(clip|oficial|official)?|official\s+(music\s+)?video|music\s+video|lyric\s+video|audio(\s+oficial)?|letra|lyrics|visualizer)\s*$""",
+        RegexOption.IGNORE_CASE,
+    )
+
     /** «LATIN MAFIA - Julieta (Video Oficial)» → «Julieta». */
     private fun tituloDeVideo(nombre: String, artista: String): String {
-        var t = nombre.replace(ETIQUETA, "").trim()
+        var t = nombre.replace(ETIQUETA, "").replace(COLA_VIDEO, "").trim()
         for (sep in listOf(" - ", " – ", " — ", " | ")) {
             val i = t.indexOf(sep)
             if (i > 0 && t.substring(0, i).trim().equals(artista, ignoreCase = true)) {

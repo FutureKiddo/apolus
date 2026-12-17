@@ -17,6 +17,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import com.nocheconfy.apolus.datos.Descargas
 import com.nocheconfy.apolus.datos.EnRed
 import com.nocheconfy.apolus.datos.Op
@@ -30,6 +31,25 @@ object FuenteRed {
     private const val TROZO = 1L shl 20
 
     fun uri(video: String): Uri = Uri.Builder().scheme(ESQUEMA).authority("yt").appendPath(video).build()
+
+    /**
+     * YouTube ha dado el principio de la canción pero niega lo que sigue (desde el byte [desde] de [tam]), aunque se
+     * le pida con una dirección nueva. No se reintenta: se acaba lo que ya ha bajado y se avisa.
+     */
+    class CorteYoutube(val desde: Long, val tam: Long, causa: Throwable?) :
+        java.io.IOException("YouTube no deja pasar del byte $desde de $tam", causa)
+
+    /** ¿Este fallo es un [CorteYoutube]? */
+    fun esCorte(e: Throwable?): Boolean = generateSequence(e) { it.cause }.any { it is CorteYoutube }
+
+    /**
+     * Cómo reintenta ExoPlayer lo que no carga: como siempre, salvo un [CorteYoutube], que no tiene arreglo (antes lo
+     * reintentaba cada pocos segundos mientras la canción se quedaba parada).
+     */
+    class Reintentos : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
+        override fun getRetryDelayMsFor(info: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+            if (esCorte(info.exception)) C.TIME_UNSET else super.getRetryDelayMsFor(info)
+    }
 
     /** El id de YouTube de una dirección de la cola, o null si es una canción del móvil. */
     fun videoDe(uri: Uri?): String? = if (uri?.scheme == ESQUEMA) uri.lastPathSegment else null
@@ -66,6 +86,8 @@ object FuenteRed {
         private var tal: DataSource? = null
         private var url: String? = null
         private var agente = ""
+        private var video: String? = null
+        private var tam = 0L
         private var pos = 0L
         private var fin = 0L
         private var vez = 0
@@ -84,6 +106,8 @@ object FuenteRed {
                 return normal.open(s).also { tal = normal }
             }
             transferInitializing(dataSpec)
+            this.video = video
+            tam = a.tam
             url = a.url
             agente = a.agente
             pos = dataSpec.position
@@ -94,14 +118,50 @@ object FuenteRed {
             return fin - pos
         }
 
+        /**
+         * Abre el trozo que toca. Si YouTube rechaza la dirección (403/410: caducada, o no le gusta), se pide otra y se
+         * vuelve a probar aquí mismo, sin que ExoPlayer se entere: antes eso era un fallo y, a la segunda, se saltaba a
+         * la siguiente canción (justo al minuto, al pedir el segundo mega, o al adelantar).
+         *
+         * Pero si pasado el primer trozo tampoco vale una dirección nueva, es que YouTube no deja pasar de ahí (da el
+         * primer mega, ~1 min, y el resto lo niega): se dice enseguida con [CorteYoutube], sin reintentar en bucle (antes
+         * la canción se quedaba parada casi un minuto, sin poder darle a nada).
+         */
         private fun abrirTrozo() {
-            val hasta = minOf(fin, pos + TROZO) - 1
-            http.open(
-                DataSpec.Builder()
-                    .setUri(Uri.parse("$url&range=$pos-$hasta&rn=${vez++}"))
-                    .setHttpRequestHeaders(mapOf("User-Agent" to agente))
-                    .build()
-            )
+            var ultimo: java.io.IOException? = null
+            for (intento in 0 until 4) {
+                if (intento >= 2 && pos > 0) throw CorteYoutube(pos, tam, ultimo)
+                if (intento > 0) {
+                    try {
+                        Thread.sleep(longArrayOf(0, 200, 600, 1500)[intento])
+                    } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw java.io.InterruptedIOException()
+                    }
+                    val v = video ?: break
+                    Red.olvidarAudio(v)
+                    val a = resolver(v)
+                    if (a.tam != tam) throw java.io.IOException("YouTube da otro archivo (${a.tam} en vez de $tam bytes)")
+                    url = a.url
+                    agente = a.agente
+                }
+                val hasta = minOf(fin, pos + TROZO) - 1
+                try {
+                    http.open(
+                        DataSpec.Builder()
+                            .setUri(Uri.parse("$url&range=$pos-$hasta&rn=${vez++}"))
+                            .setHttpRequestHeaders(mapOf("User-Agent" to agente))
+                            .build()
+                    )
+                    return
+                } catch (e: HttpDataSource.InvalidResponseCodeException) {
+                    if (e.responseCode != 403 && e.responseCode != 410) throw e
+                    android.util.Log.w("ApolusRed", "$video · trozo $pos-$hasta: HTTP ${e.responseCode} (intento ${intento + 1})")
+                    runCatching { http.close() }
+                    ultimo = e
+                }
+            }
+            throw ultimo ?: java.io.IOException("YouTube no da el audio")
         }
 
         override fun read(buffer: ByteArray, offset: Int, length: Int): Int {

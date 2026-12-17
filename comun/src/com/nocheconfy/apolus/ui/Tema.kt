@@ -207,11 +207,20 @@ object Ic {
     val Globo = icono("M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM3.5 9h17M3.5 15h17M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9M12 3c-2.4 2.5-3.6 5.5-3.6 9s1.2 6.5 3.6 9")
     val Rellenar = icono("M17 17L7 7M7 15V7h8")
     val Anadir = icono("M12 5v14M5 12h14")
+    // Biblioteca: ordenar y ver en cuadrícula o en lista
+    val Ordenar = icono("M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5")
+    val Cuadricula = icono("M5 4h4.5a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM14.5 4H19a1 1 0 0 1 1 1v4.5a1 1 0 0 1-1 1h-4.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM5 13.5h4.5a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-4.5a1 1 0 0 1 1-1zM14.5 13.5H19a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1h-4.5a1 1 0 0 1-1-1v-4.5a1 1 0 0 1 1-1z")
+    val Filas = icono("M4 6h16M4 12h16M4 18h16")
+    val Fijada = icono("M9 4h6l-1 6 3.5 3.5v1.5h-11V13.5L10 10zM12 15v5.5", relleno = false)
     val Menos = icono("M5 12h14")
     val Panel = icono("M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM15 4v16")
     val Ampliar = icono("M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5")
     /** salir de la pantalla completa (las esquinas hacia dentro) */
     val Reducir = icono("M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5")
+    /** el minirreproductor del PC: una ventana con otra pequeña en su esquina */
+    val Mini = icono("M5 4.5h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-11a2 2 0 0 1 2-2zM13.2 11.8h4.3a.7.7 0 0 1 .7.7v3a.7.7 0 0 1-.7.7h-4.3a.7.7 0 0 1-.7-.7v-3a.7.7 0 0 1 .7-.7z")
+    /** volver a la ventana grande (una flecha que sale del cuadro) */
+    val AbrirFuera = icono("M14 4.5h5.5V10M19.5 4.5L11.5 12.5M17.5 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8.5a2 2 0 0 1 2-2h4")
     /** el temporizador («parar la música en…») */
     val Luna = icono("M19.5 14.6A7.8 7.8 0 1 1 9.4 4.5a6.2 6.2 0 0 0 10.1 10.1z")
     /** la carátula (un cuadro con su disco) */
@@ -241,4 +250,16 @@ object Ic {
     val Llama = icono("M12 21c3.9 0 6.5-2.6 6.5-6.2 0-3.4-2.3-5.6-3.9-7.6-.4 1.9-1.4 3-2.6 3.6.2-3-1.1-5.6-3.5-7.3.3 3.4-1.5 5.3-3 7.3-1 1.3-1.9 2.6-1.9 4.3C3.6 18.6 7.6 21 12 21z")
     val Pesa = icono("M3 9.5v5M6 7v10M18 7v10M21 9.5v5M6 12h12")
     val Ola = icono("M2.5 15c2.2 0 2.2-2 4.4-2s2.2 2 4.4 2 2.2-2 4.4-2 2.2 2 4.4 2M2.5 10c2.2 0 2.2-2 4.4-2s2.2 2 4.4 2 2.2-2 4.4-2 2.2 2 4.4 2")
+
+    // las marcas de las listas (ver Marcas.kt)
+    /** la flecha de dentro del círculo verde de «descargada» */
+    val FlechaAbajo = icono("M12 5.5v11.5M6.8 12l5.2 5.2 5.2-5.2", grosor = 3.4f)
+    /** un disco duro: la canción está en tu móvil o en tu PC */
+    val DiscoDuro = icono("M3.5 13.5h17v4a2.5 2.5 0 0 1-2.5 2.5H6a2.5 2.5 0 0 1-2.5-2.5zM3.5 13.5l2.7-7.4A2.5 2.5 0 0 1 8.6 4.5h6.8a2.5 2.5 0 0 1 2.4 1.6l2.7 7.4M7.5 17h.01M11 17h.01", grosor = 2.2f)
+    /** una chispa (hecha con IA) */
+    val Chispa = icono("M12 3c.6 4.6 2.4 6.4 7 7-4.6.6-6.4 2.4-7 7-.6-4.6-2.4-6.4-7-7 4.6-.6 6.4-2.4 7-7zM18.5 15.5c.25 1.7.8 2.25 2.5 2.5-1.7.25-2.25.8-2.5 2.5-.25-1.7-.8-2.25-2.5-2.5 1.7-.25 2.25-.8 2.5-2.5z", relleno = true)
+    /** un enlace (dos eslabones) */
+    val Cadena = icono("M10.2 13.8a4 4 0 0 0 5.6 0l3.1-3.1a4 4 0 0 0-5.6-5.6l-1.4 1.4M13.8 10.2a4 4 0 0 0-5.6 0l-3.1 3.1a4 4 0 0 0 5.6 5.6l1.4-1.4")
+    /** ver (cómo te ven) */
+    val Ojo = icono("M2.5 12c2.2-4.2 5.4-6.5 9.5-6.5s7.3 2.3 9.5 6.5c-2.2 4.2-5.4 6.5-9.5 6.5S4.7 16.2 2.5 12zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z")
 }

@@ -1,4 +1,4 @@
-// Biblioteca (canciones, álbumes, artistas y carpetas del móvil, más lo guardado de internet), Buscar (en el móvil y,
+// Biblioteca (tus listas, álbumes y artistas, como en Spotify: ver Estanteria.kt; y tus canciones y carpetas), Buscar (en el móvil y,
 // en la versión personal, en YouTube Music) y la página de una lista (Eco, Olimpo, un álbum, un artista, una carpeta…).
 package com.nocheconfy.apolus.ui
 
@@ -70,89 +70,130 @@ import kotlinx.coroutines.delay
 import com.nocheconfy.apolus.musica.EstadoMusica
 import com.nocheconfy.apolus.musica.Mando
 
-private enum class Tipo(val nombre: String) { Listas("Listas"), Canciones("Canciones"), Albumes("Álbumes"), Artistas("Artistas"), Carpetas("Carpetas") }
+/** Para las capturas de prueba: abrir Biblioteca con una pastilla elegida. */
+object BibliotecaAlAbrir {
+    var listas = false
+    var clase: Clase? = null
+}
 
+/**
+ * La Biblioteca (0.23, como la de Spotify): arriba su nombre, la lupa y el «+» (traer una lista); las pastillas Listas ·
+ * Álbumes · Artistas · Canciones · Carpetas; «Recientes» o «A–Z» y lista o cuadrícula; y, sin pastilla elegida, todo
+ * junto. Al final, «Añadir artistas» y «Traer una lista».
+ */
 @Composable
 fun BibliotecaPantalla(nav: Navegacion, estado: EstadoMusica) {
     val canciones by Biblioteca.canciones.collectAsState()
-    var tipo by rememberSaveable { mutableStateOf(Tipo.Albumes) }
+    val escuchas by com.nocheconfy.apolus.datos.Escuchas.datos.collectAsState()
+    var clase by rememberSaveable { mutableStateOf(BibliotecaAlAbrir.clase ?: if (BibliotecaAlAbrir.listas) Clase.Listas else null) }
+    var buscando by rememberSaveable { mutableStateOf(false) }
     var filtro by rememberSaveable { mutableStateOf("") }
-    val filtradas = remember(canciones, filtro) { if (filtro.isBlank()) canciones else Biblioteca.buscar(canciones, filtro) }
-    val albumes = remember(filtradas) { Biblioteca.albumes(filtradas) }
-    val artistas = remember(filtradas) { Biblioteca.artistas(filtradas) }
-    val carpetas = remember(filtradas) { Biblioteca.carpetas(filtradas) }
-    val favs by com.nocheconfy.apolus.datos.Favoritas.datos.collectAsState()
-    val musas = remember(canciones, favs) { favs.mapNotNull { Biblioteca.cancion(it) }.sortedBy { it.titulo.lowercase() } }
-    val mezclas by com.nocheconfy.apolus.datos.Mezclas.mezclas.collectAsState()
-    val mezclasGuardadas = mezclas.filter { it.guardada }
-    val ctx = LocalContexto.current
-    // las guardadas (y las traídas de Spotify) también sin internet, en la versión de la tienda
-    LaunchedEffect(Unit) { com.nocheconfy.apolus.datos.Mezclas.cargar(ctx) }
+    val az = com.nocheconfy.apolus.datos.Op.bibliotecaOrden.v == "az"
+    val cuadricula = com.nocheconfy.apolus.datos.Op.bibliotecaCuadricula.v
+    val cosas = rememberEstanteria()
+    val vistas = remember(cosas, clase, az, filtro) { ordenarCosas(cosas, clase, az, filtro) }
+    // «Canciones» y «Carpetas»: como antes, pero también por lo último escuchado
+    val filtradas = remember(canciones, filtro, clase, az, escuchas.size) {
+        if (clase != Clase.Canciones) return@remember emptyList()
+        val l = if (filtro.isBlank()) canciones else Biblioteca.buscar(canciones, filtro)
+        if (az) l.sortedBy { Biblioteca.normal(it.titulo) }
+        else l.sortedByDescending { maxOf(escuchas[it.id]?.ultima ?: 0L, it.anadida) }
+    }
+    val carpetas = remember(canciones, filtro, clase) {
+        if (clase != Clase.Carpetas) emptyList()
+        else Biblioteca.carpetas(if (filtro.isBlank()) canciones else Biblioteca.buscar(canciones, filtro))
+    }
+    val enRejilla = cuadricula && clase != Clase.Canciones && clase != Clase.Carpetas
+    val escritorio = LocalEscritorio.current
 
     LazyVerticalGrid(
-        GridCells.Adaptive(160.dp), Modifier.fillMaxSize(),
+        if (enRejilla) GridCells.Adaptive(if (escritorio) 168.dp else 104.dp) else GridCells.Fixed(1), Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = RellenoAbajo),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(if (enRejilla) 16.dp else 2.dp),
     ) {
-        item(span = { GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.statusBarsPadding().padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("Biblioteca", style = titulo(32))
-                Buscador(filtro, { filtro = it }, "Buscar en tu biblioteca")
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(Tipo.entries.toList()) { t -> Pastilla(t.nombre, t == tipo) { tipo = t } }
+        item(key = "cabecera", span = { GridItemSpan(maxLineSpan) }) {
+            Column(Modifier.statusBarsPadding().padding(top = 14.dp, bottom = 6.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Biblioteca", style = titulo(32), modifier = Modifier.weight(1f))
+                    BotonIcono(Ic.Lupa, "Buscar en tu biblioteca", tam = 44.dp, iconoTam = 23.dp,
+                        fondo = if (buscando) A.VidrioFuerte else Color.Transparent) {
+                        buscando = !buscando
+                        if (!buscando) filtro = ""
+                    }
+                    // traer una lista de otra app (Spotify, YouTube Music, Amazon Music…): el «+» de siempre
+                    BotonIcono(Ic.Anadir, "Traer una lista", tam = 44.dp, iconoTam = 25.dp, fondo = Color.Transparent) { nav.abrir(Pagina.Importar) }
                 }
+                if (buscando) Buscador(filtro, { filtro = it }, "Buscar en tu biblioteca", enfocar = filtro.isEmpty())
+                PastillasClase(Clase.entries.toList(), clase) { clase = it }
+                if (clase != Clase.Carpetas) BarraOrden(
+                    az, { com.nocheconfy.apolus.datos.Op.bibliotecaOrden.poner(if (az) "recientes" else "az") },
+                    if (clase == Clase.Canciones) null else cuadricula,
+                    { com.nocheconfy.apolus.datos.Op.bibliotecaCuadricula.poner(!cuadricula) },
+                )
             }
         }
-        when (tipo) {
-            Tipo.Listas -> {
-                item(key = "musas", span = { GridItemSpan(maxLineSpan) }) {
-                    FilaGrupo("Musas", "Tus «Me gusta» · ${cuantas(musas.size)}", {
-                        IconoLista("musas", Modifier.size(56.dp), RoundedCornerShape(16.dp)) { m ->
-                            MosaicoLista(Ic.Corazon, Color(0xFFE5486A), m, RoundedCornerShape(16.dp))
-                        }
-                    }) { nav.abrir(Pagina.Lista("Tus favoritas", "Musas", musas)) }
-                }
-                items(mezclasGuardadas, key = { it.id }, span = { GridItemSpan(maxLineSpan) }) { m ->
-                    FilaGrupo(m.titulo, detalleLista(m), { PortadaMezcla(m, Modifier.size(56.dp), conNombre = false, forma = RoundedCornerShape(16.dp)) }) {
-                        abrirMezcla(nav, m)
-                    }
-                }
-                item(key = "spotify", span = { GridItemSpan(maxLineSpan) }) {
-                    FilaGrupo("Traer de Spotify", "Tus listas y lo que has escuchado allí", {
-                        Box(Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(A.VidrioFuerte), contentAlignment = Alignment.Center) {
-                            Icon(Ic.Importar, null, Modifier.size(24.dp), tint = A.VerdeVivo)
-                        }
-                    }) { nav.abrir(Pagina.Spotify) }
-                }
-                if (mezclasGuardadas.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                    Vacio("Las mezclas que guardes (Inicio › Tus mezclas) y las listas que traigas de Spotify se quedan aquí para siempre")
-                }
-            }
-            Tipo.Canciones -> itemsIndexed(filtradas, key = { _, c -> c.id }, span = { _, _ -> GridItemSpan(maxLineSpan) }) { i, c ->
+        when (clase) {
+            Clase.Canciones -> itemsIndexed(filtradas, key = { _, c -> "c" + c.id }) { i, c ->
                 FilaCancion(c, estado.cancion?.id == c.id) { Mando.tocar(filtradas, i, nombre = "Tu biblioteca") }
             }
-            Tipo.Albumes -> items(albumes, key = { it.id }) { a ->
-                Column(Modifier.entrada().pulsable(hundir = 0.96f, crecer = 1.02f) { nav.abrir(Pagina.Lista(a.artista, a.titulo, a.canciones)) }) {
-                    Portada(a.canciones.first(), Modifier.fillMaxWidth().aspectRatio(1f), lado = 256, forma = esquinas(20))
-                    Spacer(Modifier.height(8.dp))
-                    Text(a.titulo, style = cuerpo(15, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(a.artista, style = cuerpo(13, A.Tenue), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            Tipo.Artistas -> items(artistas, key = { it.nombre }, span = { GridItemSpan(maxLineSpan) }) { a ->
-                FilaGrupo(a.nombre, cuantas(a.canciones.size), { Portada(a.canciones.first(), Modifier.size(56.dp), lado = 96, forma = CircleShape) }) {
-                    abrirArtista(nav, a.nombre, a.canciones)
-                }
-            }
-            Tipo.Carpetas -> items(carpetas, key = { it.ruta }, span = { GridItemSpan(maxLineSpan) }) { k ->
+            Clase.Carpetas -> items(carpetas, key = { "k" + it.ruta }) { k ->
                 FilaGrupo(k.nombre, "${cuantas(k.canciones.size)} · " + if (k.ruta == com.nocheconfy.apolus.datos.EnRed.CARPETA) "suenan sin conexión" else k.ruta, {
                     Box(Modifier.size(56.dp).clip(RoundedCornerShape(16.dp)).background(A.VidrioFuerte), contentAlignment = Alignment.Center) {
                         Icon(Ic.Carpeta, null, Modifier.size(24.dp), tint = A.Texto)
                     }
                 }) { nav.abrir(Pagina.Lista("Carpeta", k.nombre, k.canciones)) }
             }
+            else -> {
+                items(vistas, key = { it.clave }) { c ->
+                    if (enRejilla) TarjetaCosa(c, nav) else FilaCosa(c, nav)
+                }
+                // (cuando ya está todo: si salieran antes, la lista se quedaría en ellas al llegar lo demás)
+                if (filtro.isBlank() && cosas.isNotEmpty()) {
+                    if (clase == null || clase == Clase.Artistas) item(key = "mas-artistas", span = { GridItemSpan(maxLineSpan) }) {
+                        FilaAnadir("Añadir artistas", redonda = true) { buscarArtistas(nav) }
+                    }
+                    if (clase != Clase.Artistas) item(key = "mas-listas", span = { GridItemSpan(maxLineSpan) }) {
+                        FilaAnadir("Traer una lista", redonda = false) { nav.abrir(Pagina.Importar) }
+                    }
+                }
+            }
         }
-        if (canciones.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) { Vacio("Aún no hay música en tu ${Dispositivo.nombre}") }
+        val nada = when (clase) {
+            Clase.Canciones -> filtradas.isEmpty()
+            Clase.Carpetas -> carpetas.isEmpty()
+            else -> vistas.isEmpty()
+        }
+        if (nada) item(key = "vacio", span = { GridItemSpan(maxLineSpan) }) {
+            Vacio(
+                when {
+                    filtro.isNotBlank() -> "Nada con «${filtro.trim()}» en tu biblioteca"
+                    canciones.isEmpty() -> "Aún no hay música en tu ${Dispositivo.nombre}"
+                    clase == Clase.Artistas -> "Toca el corazón en la página de un artista y saldrá aquí"
+                    else -> "Aquí no hay nada todavía"
+                },
+            )
+        }
+    }
+}
+
+/** En Buscar, al pegar el enlace de una lista: «Traer esta lista», con el color de su app. */
+@Composable
+private fun TraerEnlace(s: com.nocheconfy.apolus.datos.Traer.Servicio, alTocar: () -> Unit) {
+    val color = Color(s.color)
+    Row(
+        Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp).entrada().pulsable(hundir = 0.98f, alTocar = alTocar)
+            .clip(RoundedCornerShape(24.dp)).background(color.copy(alpha = 0.14f)).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).background(color.copy(alpha = 0.22f)), contentAlignment = Alignment.Center) {
+            Icon(if (s.porEnlace) Ic.Importar else Ic.Camara, null, Modifier.size(22.dp), tint = color)
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Text(if (s.porEnlace) "Traer esta lista" else "Traerla desde capturas", style = cuerpo(16, A.Texto, FontWeight.SemiBold))
+            Text(if (s.porEnlace) "Una lista de ${s.nombre}: mírala entrar en tu Biblioteca" else "${s.nombre} no deja leerla con el enlace",
+                style = cuerpo(13, A.Suave), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+        Icon(Ic.Derecha, null, Modifier.size(18.dp), tint = A.Tenue)
     }
 }
 
@@ -173,6 +214,7 @@ private fun FilaGrupo(nombre: String, detalle: String, imagen: @Composable () ->
 fun Buscador(texto: String, alCambiar: (String) -> Unit, pista: String, enfocar: Boolean = false, alBuscar: (() -> Unit)? = null) {
     val foco = remember { FocusRequester() }
     val teclado = LocalSoftwareKeyboardController.current
+    val gestorFoco = androidx.compose.ui.platform.LocalFocusManager.current
     if (enfocar) LaunchedEffect(Unit) { foco.requestFocus() }
     Row(
         Modifier.then(if (LocalEscritorio.current) Modifier.widthIn(max = 620.dp) else Modifier).fillMaxWidth().height(52.dp)
@@ -186,7 +228,11 @@ fun Buscador(texto: String, alCambiar: (String) -> Unit, pista: String, enfocar:
                 texto, alCambiar, Modifier.fillMaxWidth().focusRequester(foco), singleLine = true,
                 textStyle = cuerpo(16, A.Texto), cursorBrush = SolidColor(A.Texto),
                 keyboardOptions = KeyboardOptions(imeAction = if (alBuscar != null) ImeAction.Search else ImeAction.Done),
-                keyboardActions = KeyboardActions(onSearch = { alBuscar?.invoke(); teclado?.hide() }, onDone = { teclado?.hide() }),
+                // al buscar, el campo suelta el foco (no solo se esconde el teclado: así no vuelve a salir solo)
+                keyboardActions = KeyboardActions(
+                    onSearch = { alBuscar?.invoke(); teclado?.hide(); gestorFoco.clearFocus() },
+                    onDone = { teclado?.hide(); gestorFoco.clearFocus() },
+                ),
             )
         }
         if (texto.isNotEmpty()) BotonIcono(Ic.Cerrar, "Borrar", tam = 34.dp, iconoTam = 15.dp) { alCambiar("") }
@@ -301,18 +347,28 @@ fun BuscarPantalla(nav: Navegacion, estado: EstadoMusica) {
                 }
             }
         }
+        // un enlace de una lista (Spotify, YouTube Music, Amazon Music…): traerla
+        val deLista = com.nocheconfy.apolus.datos.Traer.servicio(texto)
+        if (deLista != null) item(key = "traer-enlace") {
+            TraerEnlace(deLista) {
+                EnlaceEntrante.enlace = texto.trim()
+                texto = ""
+                buscado = ""
+                teclado?.hide()
+            }
+        }
         // mientras escribes: buscar lo escrito y lo que propone YouTube
-        if (escribiendo) {
+        if (escribiendo && deLista == null) {
             item(key = "buscar-esto") { FilaSugerencia(texto.trim(), Ic.Globo, negrita = true, alRellenar = null) { buscar(texto) } }
             items(sugerencias.filter { it.trim() != texto.trim() }, key = { "s-$it" }) { q ->
                 FilaSugerencia(q, Ic.Lupa, alRellenar = { texto = q }) { buscar(q) }
             }
         }
-        if (conInternet && buscado.isNotBlank() && !escribiendo) {
+        if (conInternet && buscado.isNotBlank() && !escribiendo && deLista == null) {
             if (enTodo) resultadosTodo(red, buscado, estado.cancion?.id, nav, alVerTodo = { elegir(it) }, alReintentar = { vuelta++ })
             else resultadosRed(red, tipo, buscado, estado.cancion?.id, nav, columnasAlbumes, alReintentar = { vuelta++ })
         }
-        if (donde != Donde.Internet && texto.isNotBlank()) {
+        if (donde != Donde.Internet && texto.isNotBlank() && deLista == null) {
             // en «Todo», solo las primeras de aquí (lo demás, en «En tu PC / móvil»)
             val cuantasVer = if (donde == Donde.Todo && Red.disponible) 4 else 100
             item(key = "movil-cabecera") {
@@ -455,11 +511,13 @@ fun ListaPantalla(p: Pagina.Lista, nav: Navegacion, estado: EstadoMusica) {
                 val cuenta = "${cuantas(p.canciones.size)} · $minutos min"
                 if (escritorio) CabeceraLista(
                     if (artista) "Artista" else p.kicker, p.titulo, (if (artista) "Artista" else "Álbum") + " · $cuenta", muestra, nav, imagen,
-                    alReproducir, alMezclar, tinte = tinte, alKicker = alArtista,
+                    alReproducir, alMezclar, extra = { if (artista) BotonGustaArtista(p.titulo, tam = 44.dp) }, tinte = tinte, alKicker = alArtista,
                 ) else Column {
                     CabeceraTenida(tinte, if (artista) "Artista" else "Álbum", p.titulo, cuenta, nav, redonda = artista, imagen = imagen,
                         artista = if (artista) null else p.kicker, alArtista = alArtista)
-                    AccionesPagina(alReproducir, alMezclar, Modifier.padding(horizontal = lado + 4.dp, vertical = 12.dp))
+                    AccionesPagina(alReproducir, alMezclar, Modifier.padding(horizontal = lado + 4.dp, vertical = 12.dp)) {
+                        if (artista) BotonGustaArtista(p.titulo, tam = 44.dp)
+                    }
                 }
             }
         }
@@ -490,6 +548,6 @@ private fun cerrarPagina(nav: Navegacion, p: Pagina) {
     if (nav.pila.lastOrNull() == p) nav.pila.removeAt(nav.pila.lastIndex)
 }
 
-/** Lo de debajo del nombre de una lista guardada: «Mezcla · Duki, Trueno y más» o «De Spotify · 48 canciones». */
+/** Lo de debajo del nombre de una lista guardada: «Mezcla · Duki, Trueno y más» o «De Spotify · 48 canciones» (o de donde se trajo). */
 fun detalleLista(m: com.nocheconfy.apolus.datos.Mezclas.Mezcla): String =
-    if (m.tipo == "spotify") "De Spotify · ${cuantas(m.canciones.size)}" else "Mezcla · ${m.detalle}"
+    if (m.tipo == "spotify") "${m.kicker} · ${cuantas(m.canciones.size)}" else "Mezcla · ${m.detalle}"

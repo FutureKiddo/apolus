@@ -33,6 +33,11 @@
         android:usesCleartextTraffic="true"
         android:theme="@style/Tema.Apolus">
 
+        <!-- que Google Play baje el lector de texto (ML Kit) al instalar, para «Desde capturas» -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="ocr" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

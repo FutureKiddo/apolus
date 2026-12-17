@@ -111,6 +111,7 @@ private data class Entrada(val titulo: String, val sub: SubAjuste)
 
 private val INDICE = listOf(
     Entrada("Fundido al pausar y seguir", SubAjuste.Transicion), Entrada("Recordar la última canción", SubAjuste.Reproduccion),
+    Entrada("Mezclar una con la siguiente (crossfade)", SubAjuste.Transicion), Entrada("Respetar los discos", SubAjuste.Transicion),
     Entrada("Mantener el aleatorio", SubAjuste.Reproduccion), Entrada("Pasar a la siguiente si falla", SubAjuste.Reproduccion),
     Entrada("Insignia de formato", SubAjuste.EnReproduccion), Entrada("Fondo del color de la portada", SubAjuste.EnReproduccion),
     Entrada("Personalizar la letra", SubAjuste.EnReproduccion), Entrada("Tamaño de la letra", SubAjuste.EnReproduccion),
@@ -120,7 +121,8 @@ private val INDICE = listOf(
     Entrada("Registrar lo que escuchas", SubAjuste.Comportamiento), Entrada("Icono", SubAjuste.Personalizacion), Entrada("Acento", SubAjuste.Personalizacion),
     Entrada("Bordes de portada", SubAjuste.Personalizacion), Entrada("Estilos del reproductor", SubAjuste.Personalizacion),
     Entrada("Etiqueta del disco", SubAjuste.Personalizacion), Entrada("Cristal esmerilado", SubAjuste.Personalizacion),
-    Entrada("Gestos", SubAjuste.Personalizacion), Entrada("Canciones guardadas", SubAjuste.Almacenamiento),
+    Entrada("Gestos", SubAjuste.Personalizacion), Entrada("Marcas de descargada y en tu disco", SubAjuste.Personalizacion),
+    Entrada("Etiqueta IA (música hecha con inteligencia artificial)", SubAjuste.Personalizacion), Entrada("Canciones guardadas", SubAjuste.Almacenamiento),
     Entrada("Dispositivos", SubAjuste.Dispositivos),
     Entrada("Borrar letras guardadas", SubAjuste.Almacenamiento), Entrada("Versión", SubAjuste.AcercaDe),
 )
@@ -269,6 +271,23 @@ private fun segundos(ms: Float) = "%.1f s".format(ms / 1000f).replace('.', ',')
 @Composable
 private fun TransicionPantalla(nav: Navegacion) {
     PaginaAjuste(nav, "Transición") {
+        seccion("Entre canción y canción")
+        item {
+            Tarjeta {
+                FilaSi(Ic.Aleatorio, A.Violeta, "Mezclar una con la siguiente",
+                    "La que acaba baja mientras la siguiente sube, sin el silencio que suele haber al final y al principio", op = Op.cruce)
+                FilaDeslizador("Duración de la mezcla", segundos(Op.cruceMs.v), Op.cruceMs.v, 1000f, 10000f, "1 s", "10 s", paso = 500f,
+                    habilitado = Op.cruce.v) { Op.cruceMs.poner(it) }
+                FilaSi(Ic.Disco, A.Amarillo, "Respetar los discos",
+                    "Dos canciones seguidas de un mismo disco no se mezclan: van una detrás de otra, como en el disco",
+                    op = Op.cruceDiscos, habilitada = Op.cruce.v)
+            }
+        }
+        item {
+            Text(if (Op.cruce.v) "Cuando cambias tú de canción, la nueva empieza al momento." else "Sin mezcla, van seguidas, sin hueco añadido: como en el disco.",
+                style = cuerpo(13, A.Tenue), modifier = Modifier.padding(start = 6.dp, top = 12.dp))
+        }
+        seccion("Al pausar")
         item {
             Tarjeta {
                 FilaSi(Ic.Ondas, A.Turquesa, "Fundido al pausar y seguir", "La música baja poco a poco en vez de cortarse de golpe, y al seguir sube igual",
@@ -276,10 +295,6 @@ private fun TransicionPantalla(nav: Navegacion) {
                 FilaDeslizador("Duración del fundido", segundos(Op.fundidoMs.v), Op.fundidoMs.v, 100f, 1500f, "0,1 s", "1,5 s", paso = 50f,
                     habilitado = Op.fundido.v) { Op.fundidoMs.poner(it) }
             }
-        }
-        item {
-            Text("Entre canción y canción no hay silencio añadido: van seguidas, como en el disco.", style = cuerpo(13, A.Tenue),
-                modifier = Modifier.padding(start = 6.dp, top = 12.dp))
         }
     }
 }
@@ -314,7 +329,7 @@ private fun ReproduccionPantalla(nav: Navegacion) {
         seccion("Relacionado")
         item {
             Tarjeta {
-                FilaIr(Ic.Ondas, A.Turquesa, "Transición", valor = if (Op.fundido.v) "Fundido" else "Sin fundido") { nav.a(SubAjuste.Transicion) }
+                FilaIr(Ic.Ondas, A.Turquesa, "Transición", valor = if (Op.cruce.v) "Mezcla de ${segundos(Op.cruceMs.v)}" else "Seguidas") { nav.a(SubAjuste.Transicion) }
             }
         }
     }
@@ -570,6 +585,8 @@ private fun PersonalizacionPantalla(nav: Navegacion) {
                 FilaSi(Ic.Arriba, A.Violeta, "Abrir deslizando el mini reproductor", "Hacia arriba", op = Op.miniArriba)
             }
         }
+        // las marcas de las listas (descargada / en el PC) y la etiqueta «IA»
+        item { AjustesMarcas() }
     }
 }
 
@@ -743,6 +760,7 @@ private fun AcercaDePantalla(nav: Navegacion) {
                 FilaInfo(Ic.Nota, A.Turquesa, "Tu música", "Lee tu carpeta de Música; no sube nada a ningún sitio")
                 FilaInfo(Ic.Globo, A.Rosa, "Internet", "YouTube Music con NewPipe Extractor (solo en tu versión)")
                 FilaInfo(Ic.Letra, A.Violeta, "Letras", "LyricsPlus (palabra a palabra) y LRCLIB, gratis y sin cuenta")
+                FilaInfo(Ic.Chispa, A.Violeta, "Música hecha con IA", "La etiqueta de YouTube y la lista abierta de spotify-ai-blocker (CennoxX, licencia MIT)")
                 FilaInfo(Ic.Escudo, A.VerdeVivo, "Sin anuncios ni cuentas", "Lo escuchado se queda en este PC")
             }
         }
@@ -753,7 +771,7 @@ private fun AcercaDePantalla(nav: Navegacion) {
     }
 }
 
-const val VERSION_PC = "0.8.0"
+const val VERSION_PC = "0.23.0"
 
 /** El selector de carpetas de Windows. */
 private fun elegirCarpeta(actual: File): File? {
