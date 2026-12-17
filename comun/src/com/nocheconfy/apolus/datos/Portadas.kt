@@ -65,23 +65,17 @@ object Portadas {
     private fun deInternet(ctx: Contexto, c: Cancion, t: Int): ImageBitmap? {
         val v = c.red ?: return null
         val guardada = Descargas.portadaDe(ctx, v)
-        if (guardada.exists()) return Imagenes.deArchivo(guardada, t)
+        if (guardada.exists()) leer(guardada, t)?.let { return it }
         val url = c.portadaUrl ?: return null
         val dir = File(ctx.cacheDir, "portadas").apply { mkdirs() }
-        val f = File(dir, "${v}_$t.jpg")
-        if (!f.exists() && !bajar(tamano(url, t), f)) return null
-        return Imagenes.deArchivo(f, t)
+        return leerOBajar(File(dir, "${v}_$t.jpg"), listOf(tamano(url, t), url), t)
     }
 
     /** La portada de una canción que suena desde otro aparato enlazado: se la pide por la Wi-Fi (una vez). */
     private fun deEnlace(ctx: Contexto, c: Cancion, t: Int): ImageBitmap? {
         val dir = File(ctx.cacheDir, "portadas").apply { mkdirs() }
-        val f = File(dir, "enlace_${-c.id}.jpg")
-        if (!f.exists()) {
-            val url = c.portadaUrl?.let { com.nocheconfy.apolus.enlace.Enlace.http(it) } ?: return null
-            if (!bajar(url, f)) return null
-        }
-        return Imagenes.deArchivo(f, t)
+        val url = c.portadaUrl?.let { com.nocheconfy.apolus.enlace.Enlace.http(it) } ?: return null
+        return leerOBajar(File(dir, "enlace_${-c.id}.jpg"), listOf(url), t)
     }
 
     /** Cualquier imagen de internet (la portada de un álbum de YouTube Music), cuadrada y de unos [lado] píxeles. */
@@ -91,9 +85,7 @@ object Portadas {
         deMemoria(clave)?.let { return it }
         return withContext(Dispatchers.IO) {
             val dir = File(ctx.cacheDir, "portadas").apply { mkdirs() }
-            val f = File(dir, "u${url.hashCode().toUInt()}_$t.jpg")
-            if (!f.exists() && !bajar(tamano(url, t), f)) return@withContext null
-            Imagenes.deArchivo(f, t)?.also { aMemoria(clave, it) }
+            leerOBajar(File(dir, "u${url.hashCode().toUInt()}_$t.jpg"), listOf(tamano(url, t), url), t)?.also { aMemoria(clave, it) }
         }
     }
 
@@ -101,19 +93,57 @@ object Portadas {
     fun guardar(ctx: Contexto, c: Cancion) {
         val v = c.red ?: return
         val url = c.portadaUrl ?: return
-        bajar(tamano(url, 640), Descargas.portadaDe(ctx, v))
+        val f = Descargas.portadaDe(ctx, v)
+        deUnoEnUno(f) { if (!bajar(tamano(url, 640), f)) bajar(url, f) }
     }
 
     /** Las de YouTube Music se piden del tamaño justo (…=w120-h120… → =w640-h640…). */
     private fun tamano(url: String, t: Int): String = url.replace(Regex("""=w\d+-h\d+"""), "=w$t-h$t")
 
-    private fun bajar(url: String, destino: File): Boolean = runCatching {
-        val con = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 10_000; readTimeout = 15_000 }
-        if (con.responseCode >= 400) return@runCatching false
-        val tmp = File(destino.path + ".tmp")
-        con.inputStream.use { ent -> tmp.outputStream().use { ent.copyTo(it) } }
-        reemplazar(tmp, destino)
-    }.getOrDefault(false)
+    /**
+     * Un cerrojo por archivo. Al cambiar de canción piden la misma portada a la vez la tarjeta de Inicio, su color y la
+     * paleta de la letra: antes las tres la bajaban al mismo «.tmp» y podía quedar a medias (y, sin reintento, la
+     * portada se quedaba en el degradado y el fondo sin teñir). Ahora la baja la primera y las demás la esperan.
+     */
+    private val cerrojos = java.util.concurrent.ConcurrentHashMap<String, Any>()
+    private inline fun <T> deUnoEnUno(f: File, bloque: () -> T): T = synchronized(cerrojos.computeIfAbsent(f.path) { Any() }) { bloque() }
+
+    private fun leer(f: File, t: Int): ImageBitmap? = runCatching { Imagenes.deArchivo(f, t) }.getOrNull()
+
+    /**
+     * La imagen de [f] si ya está y se lee bien; si no (no está, o quedó estropeada), se baja de [urls] (la del tamaño
+     * justo y, si esa falla, la original), con dos reintentos por si la red tarda en volver.
+     */
+    private fun leerOBajar(f: File, urls: List<String>, t: Int): ImageBitmap? = deUnoEnUno(f) {
+        if (f.exists()) {
+            leer(f, t)?.let { return@deUnoEnUno it }
+            f.delete()
+        }
+        for (espera in longArrayOf(0L, 1_500L, 4_000L)) {
+            if (espera > 0) Thread.sleep(espera)
+            for (u in urls.distinct()) {
+                if (!bajar(u, f)) continue
+                leer(f, t)?.let { return@deUnoEnUno it }
+                f.delete()
+            }
+        }
+        null
+    }
+
+    private fun bajar(url: String, destino: File): Boolean {
+        // cada bajada en su propio temporal: nunca dos escribiendo en el mismo archivo
+        val tmp = File(destino.parentFile, "${destino.name}.${System.nanoTime()}.tmp")
+        val ok = runCatching {
+            val con = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 10_000; readTimeout = 15_000 }
+            try {
+                if (con.responseCode !in 200..299) return@runCatching false
+                con.inputStream.use { ent -> tmp.outputStream().use { ent.copyTo(it) } }
+                tmp.length() > 0 && reemplazar(tmp, destino)
+            } finally { con.disconnect() }
+        }.getOrDefault(false)
+        if (!ok) tmp.delete()
+        return ok
+    }
 
     /** Los píxeles de una portada reducida a [lado]×[lado] (para sacar sus colores). */
     private fun pixeles(img: ImageBitmap, lado: Int): IntArray {
