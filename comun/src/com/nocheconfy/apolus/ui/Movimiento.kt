@@ -207,6 +207,12 @@ fun rememberTinte(c: Cancion?, reserva: Color = Color(0xFF3A3A40)): State<Color>
     val ctx = LocalContexto.current
     val crudo by produceState(c?.let { Portadas.colorEnMemoria(it) }?.let { Color(it) }, c?.id) {
         value = c?.let { Portadas.color(ctx, it) }?.let { Color(it) }
+        var espera = 5_000L
+        while (value == null && c != null && c.portadaUrl != null && espera <= 40_000L) {
+            kotlinx.coroutines.delay(espera)
+            espera *= 2
+            value = Portadas.color(ctx, c)?.let { Color(it) }
+        }
     }
     return animateColorAsState(crudo ?: reserva, tween(800, easing = Cruce), label = "tinte")
 }
