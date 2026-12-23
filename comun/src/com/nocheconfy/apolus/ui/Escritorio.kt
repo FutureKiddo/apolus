@@ -193,7 +193,7 @@ private fun ItemRiel(icono: ImageVector, nombre: String, activo: Boolean, aviso:
     val fondo by animateColorAsState(Color.White.copy(alpha = if (activo) 0.12f else 0f), tween(220), label = "riel")
     val tinta by animateColorAsState(if (activo) A.Texto else A.Suave, tween(160), label = "rielTinta")
     Column(
-        Modifier.width(80.dp).pulsable(hundir = 0.92f, alTocar = alTocar).padding(vertical = 6.dp),
+        Modifier.width(80.dp).zona("nav-$nombre").pulsable(hundir = 0.92f, alTocar = alTocar).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(width = 56.dp, height = 34.dp).clip(CircleShape).background(fondo), contentAlignment = Alignment.Center) {
@@ -233,7 +233,7 @@ private fun BarraLateral(nav: Navegacion, estado: EstadoMusica, modifier: Modifi
         }
         Column(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(PanelEscritorio)) {
             Row(
-                Modifier.fillMaxWidth().clickable { nav.ir(Seccion.Biblioteca) }.padding(start = 18.dp, end = 10.dp, top = 14.dp, bottom = 8.dp),
+                Modifier.fillMaxWidth().zona("nav-Biblioteca").clickable { nav.ir(Seccion.Biblioteca) }.padding(start = 18.dp, end = 10.dp, top = 14.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(Ic.Biblioteca, null, Modifier.size(22.dp), tint = if (nav.seccion == Seccion.Biblioteca && enPagina == null) A.Texto else A.Suave)
@@ -303,7 +303,7 @@ private fun ItemNav(icono: ImageVector, nombre: String, activo: Boolean, aviso: 
     val tinta by animateColorAsState(if (activo || hover) A.Texto else A.Suave, tween(160), label = "navTinta")
     val tintaIcono by animateColorAsState(if (activo) A.Acento else tinta, tween(160), label = "navIcono")
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp).pulsable(hundir = 0.98f, toque = encima, alTocar = alTocar)
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp).zona("nav-$nombre").pulsable(hundir = 0.98f, toque = encima, alTocar = alTocar)
             .clip(RoundedCornerShape(10.dp)).background(fondo).padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -372,7 +372,7 @@ private fun BarraReproductor(nav: Navegacion, estado: EstadoMusica, compacta: Bo
         Row(Modifier.weight(if (compacta) 0.34f else 0.3f), verticalAlignment = Alignment.CenterVertically) {
             if (c != null) {
                 Relevo(c, Modifier.weight(1f, fill = false), clave = { it.id }) { s ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.menuCancion(s), verticalAlignment = Alignment.CenterVertically) {
                         Portada(s, Modifier.size(60.dp).pulsable(hundir = 0.94f, crecer = 1.04f) { nav.vista = Vista.Reproductor; nav.reproductor = true },
                             lado = 128, forma = esquinas(8))
                         Column(Modifier.padding(start = 14.dp, end = 10.dp)) {
@@ -534,7 +534,7 @@ private fun PanelSonando(nav: Navegacion, estado: EstadoMusica, modifier: Modifi
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val en = sonandoEn()
-                Text(en ?: if (estado.desde.isBlank()) "Sonando" else "Sonando desde «${estado.desde}»", style = cuerpo(15, if (en != null) A.Verde else A.Texto, FontWeight.Bold),
+                Text(en ?: if (estado.desde.isBlank()) "Sonando" else "Sonando desde ${entreComillas(estado.desde)}", style = cuerpo(15, if (en != null) A.Verde else A.Texto, FontWeight.Bold),
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f))
                 BotonIcono(Ic.Cerrar, "Cerrar el panel", tam = 32.dp, iconoTam = 14.dp, fondo = Color.Transparent) { nav.panelSonando = false }

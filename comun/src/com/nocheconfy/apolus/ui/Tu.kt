@@ -65,6 +65,7 @@ fun TuPantalla(nav: Navegacion) {
     val amigos by Amigos.lista.collectAsState()
     val anio = remember { Calendar.getInstance().get(Calendar.YEAR) }
     val foto = rememberFotoPerfil()
+    val cambiarBanner = rememberBannerPerfil()
 
     val porCancion = remember(canciones, escuchas) { Escuchas.porCancion(escuchas).filter { it.second.veces > 0 } }
     val cabecera = remember(porCancion) { porCancion.sortedByDescending { it.second.veces }.take(20) }
@@ -85,11 +86,12 @@ fun TuPantalla(nav: Navegacion) {
     LaunchedEffect(Unit) { Mezclas.cargar(ctx) }
 
     val tono = perfil?.color ?: 210
+    val colorTu = rememberColorPerfil(tono, perfil?.id, perfil?.banner)
     var pestana by rememberSaveable { mutableStateOf(0) }
     var todas by rememberSaveable { mutableStateOf(false) }
     val desplazado = rememberLazyListState()
     Box(Modifier.fillMaxSize()) {
-        TintePerfil(colorVivo(tono), desplazado)
+        TintePerfil(colorTu, desplazado)
         LazyColumn(Modifier.fillMaxSize().anchoLectura(1040.dp), state = desplazado, contentPadding = PaddingValues(bottom = RellenoAbajo)) {
             item(key = "cabecera") {
                 val linea = buildList {
@@ -102,9 +104,16 @@ fun TuPantalla(nav: Navegacion) {
                 }.joinToString(" · ")
                 CabeceraPerfil(
                     perfil?.nombre ?: "Tú", tono, perfil?.id, perfil?.foto, linea, nav,
-                    arriba = { BotonIcono(Ic.Ajustes, "Ajustes", tam = 42.dp, fondo = Color.Black.copy(alpha = 0.35f)) { nav.abrir(Pagina.Ajustes) } },
+                    arriba = {
+                        if (perfil != null) {
+                            BotonIcono(Ic.Fondo, "Cambiar el banner", tam = 42.dp, fondo = Color.Black.copy(alpha = 0.35f)) { cambiarBanner() }
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        BotonIcono(Ic.Ajustes, "Ajustes", Modifier.zona("ajustes"), tam = 42.dp, fondo = Color.Black.copy(alpha = 0.35f)) { nav.abrir(Pagina.Ajustes) }
+                    },
                     pastilla = { if (perfil != null) PastillaPerfil("Editar perfil", Ic.Pincel) { nav.abrir(Pagina.EditarPerfil) } },
                     alFoto = if (perfil != null) foto else null,
+                    banner = perfil?.banner,
                 )
             }
             // tus amigos (sin perfil: crearlo)
@@ -127,10 +136,16 @@ fun TuPantalla(nav: Navegacion) {
                     ) { nav.abrir(Pagina.Spotify) }
                 }
             }
-            // el año: el tiempo escuchado en grande
+            // del 1 de diciembre al 6 de enero: tu Odisea
+            item(key = "odisea") { TarjetaAbrirOdisea(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).entrada()) }
+            // el año: el tiempo escuchado en grande (solo lo ves tú: a tus amigos no les llega)
             item(key = "anio") {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).fillMaxWidth().entrada().vidrio(RoundedCornerShape(28.dp)).padding(22.dp)) {
-                    Text("Tu $anio", style = cuerpo(13, A.Suave, FontWeight.SemiBold))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Tu $anio", style = cuerpo(13, A.Suave, FontWeight.SemiBold), modifier = Modifier.weight(1f))
+                        Icon(Ic.Candado, null, Modifier.size(13.dp), tint = A.Tenue)
+                        Text("Solo lo ves tú", style = cuerpo(12, A.Tenue), modifier = Modifier.padding(start = 5.dp))
+                    }
                     Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(top = 4.dp)) {
                         // la cifra cuenta hasta su valor al abrir «Tú» (se ve pocas veces: aquí cabe un detalle)
                         val cuenta = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -147,6 +162,10 @@ fun TuPantalla(nav: Navegacion) {
                         Cifra("$distintas", if (distintas == 1) "canción distinta" else "canciones distintas", A.Rosa, Modifier.weight(1f))
                         Cifra("$autoresOidos", if (autoresOidos == 1) "artista escuchado" else "artistas escuchados", A.Violeta, Modifier.weight(1f))
                     }
+                    if (!com.nocheconfy.apolus.datos.Odisea.abierta()) Text(
+                        "Tu Odisea, el resumen de tu año, se abre el 1 de diciembre.", style = cuerpo(13, A.Tenue),
+                        modifier = Modifier.padding(top = 14.dp),
+                    )
                 }
             }
             // tus listas: tus «Me gusta» y las que has guardado
@@ -224,7 +243,7 @@ fun TuPantalla(nav: Navegacion) {
 @Composable
 private fun FilaReciente(c: com.nocheconfy.apolus.datos.Cancion, cuando: String, alTocar: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 14.dp).clip(RoundedCornerShape(16.dp)).pulsable(hundir = 0.98f, alTocar = alTocar)
+        Modifier.fillMaxWidth().padding(horizontal = 14.dp).clip(RoundedCornerShape(16.dp)).menuCancion(c).pulsable(hundir = 0.98f, alTocar = alTocar)
             .padding(horizontal = 4.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

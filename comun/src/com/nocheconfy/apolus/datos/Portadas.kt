@@ -165,6 +165,12 @@ object Portadas {
         return withContext(Dispatchers.Default) { colorDe(b) }.also { coloresUrl[f.path] = it }
     }
 
+    /** El color de una imagen ya cargada (el banner de un perfil), como [color]; [clave], para no calcularlo otra vez. */
+    suspend fun colorDeImagen(clave: String, b: ImageBitmap): Int {
+        coloresUrl[clave]?.let { return it }
+        return withContext(Dispatchers.Default) { colorDe(Imagenes.escalar(b, 128)) }.also { coloresUrl[clave] = it }
+    }
+
     private val coloresUrl = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     /** El color de la portada: el más vivo entre los que más salen, aclarado si es muy oscuro. */

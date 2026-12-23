@@ -129,6 +129,29 @@ fun compartirTexto(ctx: Contexto, texto: String): Boolean = runCatching {
     true
 }.getOrDefault(false)
 
+/**
+ * Guarda una imagen PNG en tu galería (Imágenes › Apolus) y, con [compartir], abre la hoja de compartir con ella.
+ * Devuelve dónde ha quedado («En tu galería, en Apolus») o null si no se ha podido.
+ */
+fun guardarImagen(ctx: Contexto, png: ByteArray, nombre: String, compartir: Boolean): String? = runCatching {
+    val valores = android.content.ContentValues().apply {
+        put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "$nombre.png")
+        put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+        put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, android.os.Environment.DIRECTORY_PICTURES + "/Apolus")
+        put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+    }
+    val r = ctx.contentResolver
+    val uri = r.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, valores) ?: return null
+    r.openOutputStream(uri)?.use { it.write(png) } ?: return null
+    r.update(uri, android.content.ContentValues().apply { put(android.provider.MediaStore.Images.Media.IS_PENDING, 0) }, null, null)
+    if (compartir) {
+        val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("image/png")
+            .putExtra(android.content.Intent.EXTRA_STREAM, uri).addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        ctx.startActivity(android.content.Intent.createChooser(i, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+    "En tu galería, en Apolus"
+}.getOrNull()
+
 /** En el móvil, el desenfoque de verdad llega con Android 12. */
 val desenfoqueReal: Boolean get() = Build.VERSION.SDK_INT >= 31
 
@@ -506,6 +529,40 @@ object Imagenes {
         lienzo.drawBitmap(b, src, android.graphics.Rect(0, 0, fin, fin), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
         return java.io.ByteArrayOutputStream().also { sale.compress(Bitmap.CompressFormat.JPEG, calidad, it) }.toByteArray()
     }
+
+    /** Unos bytes de imagen enteros (sin recortar), como mucho de [max] px de lado (tu banner). */
+    fun enteraDeBytes(b: ByteArray, max: Int): ImageBitmap? = runCatching {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(b, 0, b.size, o)
+        var muestra = 1
+        while (maxOf(o.outWidth, o.outHeight) / (muestra * 2) >= max) muestra *= 2
+        val x = BitmapFactory.decodeByteArray(b, 0, b.size, BitmapFactory.Options().apply { inSampleSize = muestra }) ?: return null
+        val k = minOf(1f, max / maxOf(x.width, x.height).toFloat())
+        (if (k < 1f) Bitmap.createScaledBitmap(x, (x.width * k).toInt().coerceAtLeast(1), (x.height * k).toInt().coerceAtLeast(1), true) else x).asImageBitmap()
+    }.getOrNull()
+
+    /**
+     * El rectángulo ([x], [y], [w], [h], en píxeles de [img]) como JPEG de [finW]×[finH] (tu banner). Como en
+     * [jpegCuadrado], se reduce a la mitad mientras sobre.
+     */
+    fun jpegRecorte(img: ImageBitmap, x: Float, y: Float, w: Float, h: Float, finW: Int, finH: Int, calidad: Int = 84): ByteArray {
+        var b = img.asAndroidBitmap()
+        var sx = x; var sy = y; var sw = w; var sh = h
+        while (sw / 2f >= finW && sh / 2f >= finH && b.width >= 4 && b.height >= 4) {
+            b = Bitmap.createScaledBitmap(b, b.width / 2, b.height / 2, true)
+            sx /= 2f; sy /= 2f; sw /= 2f; sh /= 2f
+        }
+        val sale = Bitmap.createBitmap(finW, finH, Bitmap.Config.ARGB_8888)
+        val lienzo = android.graphics.Canvas(sale)
+        lienzo.drawColor(0xFF1E1E21.toInt())
+        val src = android.graphics.Rect(sx.toInt(), sy.toInt(), (sx + sw).toInt(), (sy + sh).toInt())
+        lienzo.drawBitmap(b, src, android.graphics.Rect(0, 0, finW, finH), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        return java.io.ByteArrayOutputStream().also { sale.compress(Bitmap.CompressFormat.JPEG, calidad, it) }.toByteArray()
+    }
+
+    /** [img] como PNG (la tarjeta de tu Odisea). */
+    fun png(img: ImageBitmap): ByteArray =
+        java.io.ByteArrayOutputStream().also { img.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
 
     private fun cuadrada(b: Bitmap?, t: Int): ImageBitmap? {
         b ?: return null

@@ -92,7 +92,9 @@ enum class SubAjuste(val nombre: String) {
     Comportamiento("Comportamiento de la app"), Personalizacion("Personalización"), Almacenamiento("Almacenamiento"),
     AcercaDe("Acerca de Apolus"),
     // no están en el PC (se quedan para que el código compartido sea el mismo)
-    AudioLab("Audio Lab"), Conexiones("Conexiones"), Dispositivos("Dispositivos"),
+    AudioLab("Audio Lab"), Dispositivos("Dispositivos"),
+    // en el PC: «Comprobar la conexión» (Comportamiento › Internet)
+    Conexiones("Conexión"),
 }
 
 @Composable
@@ -102,7 +104,8 @@ fun AjustePantalla(sub: SubAjuste, nav: Navegacion) = when (sub) {
     SubAjuste.EnReproduccion -> EnReproduccionPantalla(nav)
     SubAjuste.Comportamiento -> ComportamientoPantalla(nav)
     SubAjuste.Personalizacion -> PersonalizacionPantalla(nav)
-    SubAjuste.Almacenamiento, SubAjuste.Conexiones -> AlmacenamientoPantalla(nav)
+    SubAjuste.Almacenamiento -> AlmacenamientoPantalla(nav)
+    SubAjuste.Conexiones -> ConexionPantalla(nav)
     SubAjuste.Dispositivos -> DispositivosPantalla(nav)
     SubAjuste.AcercaDe -> AcercaDePantalla(nav)
 }
@@ -122,8 +125,8 @@ private val INDICE = listOf(
     Entrada("Bordes de portada", SubAjuste.Personalizacion), Entrada("Estilos del reproductor", SubAjuste.Personalizacion),
     Entrada("Etiqueta del disco", SubAjuste.Personalizacion), Entrada("Cristal esmerilado", SubAjuste.Personalizacion),
     Entrada("Gestos", SubAjuste.Personalizacion), Entrada("Marcas de descargada y en tu disco", SubAjuste.Personalizacion),
-    Entrada("Etiqueta IA (música hecha con inteligencia artificial)", SubAjuste.Personalizacion), Entrada("Canciones guardadas", SubAjuste.Almacenamiento),
-    Entrada("Dispositivos", SubAjuste.Dispositivos),
+    Entrada("Etiqueta IA (música hecha con inteligencia artificial)", SubAjuste.Personalizacion), Entrada("Temas de temporada (Navidad)", SubAjuste.Personalizacion), Entrada("Recorrido por Apolus", SubAjuste.AcercaDe), Entrada("Tu Odisea (tu año en música, como un Wrapped)", SubAjuste.AcercaDe), Entrada("Canciones guardadas", SubAjuste.Almacenamiento),
+    Entrada("Dispositivos", SubAjuste.Dispositivos), Entrada("Comprobar la conexión (instituto, trabajo, proxy)", SubAjuste.Conexiones),
     Entrada("Borrar letras guardadas", SubAjuste.Almacenamiento), Entrada("Versión", SubAjuste.AcercaDe),
 )
 
@@ -316,6 +319,8 @@ private fun ReproduccionPantalla(nav: Navegacion) {
                     op = Op.seguirAlCerrar)
                 FilaSi(Ic.Historial, A.Azul, "Recordar la última canción", "La cola y el punto donde ibas, al volver a abrir", op = Op.recordar)
                 FilaSi(Ic.Aleatorio, A.Amarillo, "Mantener el aleatorio", "Al tocar otra canción, sigue en aleatorio", op = Op.mantenerAleatorio)
+                FilaSi(Ic.Ola, A.Turquesa, "Reproducción automática", "Al acabar un álbum o una lista, siguen sonando canciones parecidas",
+                    op = Op.seguirSonando)
                 FilaSi(Ic.Volumen, A.Celeste, "Igualar el volumen", "Como Spotify: las canciones muy fuertes suenan igual que las demás (y no saturan)",
                     op = Op.igualarVolumen)
             }
@@ -432,6 +437,13 @@ private fun ComportamientoPantalla(nav: Navegacion) {
                 Text("Lo que guardas en el móvil se baja siempre en calidad alta y suena sin conexión.", style = cuerpo(13, A.Tenue),
                     modifier = Modifier.padding(start = 6.dp, top = 10.dp))
             }
+            item {
+                Tarjeta(Modifier.padding(top = 12.dp)) {
+                    FilaIr(Ic.Wifi, A.Celeste, "Comprobar la conexión", "Si en otra red (el instituto, el trabajo) no carga la música de internet") {
+                        nav.a(SubAjuste.Conexiones)
+                    }
+                }
+            }
         }
         seccion("Letras")
         item {
@@ -496,6 +508,9 @@ private fun PersonalizacionPantalla(nav: Navegacion) {
         item { Separador() }
         // el acento (oro, plata, blanco…)
         item { BloqueAcento(Bloque) }
+        item { Separador() }
+        // los temas de temporada (Navidad)
+        item { BloqueTemporada(Bloque) }
         item { Separador() }
         // bordes de portada
         item {
@@ -745,6 +760,51 @@ private fun AlmacenamientoPantalla(nav: Navegacion) {
 
 // ---------------------------------------------------------------- Acerca de
 
+/**
+ * «Comprobar la conexión»: prueba por orden lo que Apolus usa de internet (YouTube Music, el audio, letras, portadas)
+ * y dice en claro qué falla y por qué (sin internet, un proxy que pide contraseña, un certificado raro, una página de
+ * «bloqueado»…). Se puede copiar el resultado para mandarlo.
+ */
+@Composable
+private fun ConexionPantalla(nav: Navegacion) {
+    val alcance = rememberCoroutineScope()
+    var pasos by remember { mutableStateOf(emptyList<com.nocheconfy.apolus.pc.RedDeWindows.Paso>()) }
+    var probando by remember { mutableStateOf(false) }
+    val portapapeles = androidx.compose.ui.platform.LocalClipboardManager.current
+    fun probar() {
+        if (probando) return
+        probando = true
+        alcance.launch {
+            withContext(Dispatchers.IO) { com.nocheconfy.apolus.pc.RedDeWindows.comprobar { l -> pasos = l } }
+            probando = false
+        }
+    }
+    LaunchedEffect(Unit) { probar() }
+    PaginaAjuste(nav, "Conexión") {
+        seccion("Lo que puede usar Apolus en esta red")
+        item {
+            Tarjeta {
+                for (p in pasos) FilaInfo(
+                    when (p.bien) { true -> Ic.Hecho; false -> Ic.Cerrar; null -> Ic.Reintentar },
+                    when (p.bien) { true -> A.VerdeVivo; false -> A.Rosa; null -> A.Tenue }, p.titulo, p.detalle,
+                )
+            }
+        }
+        item {
+            Text("Apolus sale a internet como el navegador: por el proxy de Windows y fiándose de sus certificados. Si algo sale " +
+                "mal aquí y en el navegador tampoco abre, es que esta red lo bloquea.", style = cuerpo(13, A.Tenue),
+                modifier = Modifier.padding(start = 6.dp, top = 10.dp))
+        }
+        item { BotonAncho(if (probando) "Comprobando…" else "Volver a comprobar", habilitado = !probando) { probar() } }
+        item {
+            BotonAncho("Copiar el resultado", "Para mandarlo a quien te ayude", habilitado = !probando && pasos.isNotEmpty()) {
+                portapapeles.setText(androidx.compose.ui.text.AnnotatedString(com.nocheconfy.apolus.pc.RedDeWindows.texto(pasos)))
+                Avisos.decir("Copiado")
+            }
+        }
+    }
+}
+
 @Composable
 private fun AcercaDePantalla(nav: Navegacion) {
     PaginaAjuste(nav, "Acerca de") {
@@ -755,13 +815,16 @@ private fun AcercaDePantalla(nav: Navegacion) {
                 Text("Versión ${VERSION_PC}", style = cuerpo(14, A.Suave))
             }
         }
+        item { FilaRecorrido(nav) }
+        item { Spacer(Modifier.height(10.dp)) }
+        item { FilaOdisea() }
         item {
             Tarjeta {
                 FilaInfo(Ic.Nota, A.Turquesa, "Tu música", "Lee tu carpeta de Música; no sube nada a ningún sitio")
                 FilaInfo(Ic.Globo, A.Rosa, "Internet", "YouTube Music con NewPipe Extractor (solo en tu versión)")
                 FilaInfo(Ic.Letra, A.Violeta, "Letras", "LyricsPlus (palabra a palabra) y LRCLIB, gratis y sin cuenta")
                 FilaInfo(Ic.Chispa, A.Violeta, "Música hecha con IA", "La etiqueta de YouTube y la lista abierta de spotify-ai-blocker (CennoxX, licencia MIT)")
-                FilaInfo(Ic.Escudo, A.VerdeVivo, "Sin anuncios ni cuentas", "Lo escuchado se queda en este PC")
+                FilaInfo(Ic.Escudo, A.VerdeVivo, "Sin anuncios, y la cuenta es opcional", "Lo escuchado se queda en este PC")
             }
         }
         item {
@@ -771,7 +834,7 @@ private fun AcercaDePantalla(nav: Navegacion) {
     }
 }
 
-const val VERSION_PC = "0.23.1"
+const val VERSION_PC = "0.27.1"
 
 /** El selector de carpetas de Windows. */
 private fun elegirCarpeta(actual: File): File? {

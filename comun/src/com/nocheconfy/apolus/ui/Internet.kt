@@ -267,7 +267,7 @@ private fun MejorArtista(a: ArtistaRed, nav: Navegacion) {
 @Composable
 private fun MejorCancion(c: Cancion, suena: Boolean, alTocar: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().entrada().pulsable(hundir = 0.98f, alTocar = alTocar).vidrio(esquinas(22)).padding(14.dp),
+        Modifier.fillMaxWidth().entrada().menuCancion(c).pulsable(hundir = 0.98f, alTocar = alTocar).vidrio(esquinas(22)).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Portada(c, Modifier.size(84.dp), lado = 256, forma = esquinas(14))

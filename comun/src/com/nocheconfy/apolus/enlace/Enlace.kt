@@ -175,8 +175,22 @@ object Enlace {
         aplicar()
     }
 
+    /**
+     * En el PC, escuchar en la red hace que Windows pregunte por el cortafuegos, y en un ordenador que no es tuyo (el del
+     * instituto) eso pide una cuenta de administrador. Así que el PC sin aparatos enlazados no escucha hasta que abres
+     * «Dispositivos» (para enlazar uno); con alguno ya enlazado, escucha desde el principio, como siempre.
+     */
+    @Volatile private var despierto = false
+
+    /** Al abrir «Dispositivos» o «Escuchar en»: que el PC se deje ver aunque aún no tenga aparatos enlazados. */
+    fun despertar() {
+        if (despierto) return
+        despierto = true
+        if (iniciado) principal.launch { aplicar() }
+    }
+
     private fun aplicar() {
-        if (Op.enlace.v) arrancar() else parar()
+        if (Op.enlace.v && (miTipo != "pc" || despierto || pares.isNotEmpty())) arrancar() else parar()
     }
 
     private fun arrancar() {
@@ -906,6 +920,30 @@ object Enlace {
         controlar(destino)
     }
 
+    /**
+     * «Reproducir en…» (el menú de una canción): pone [lista] desde [inicio] en [destino] (null = en este aparato). Lo
+     * que sonaba en otro sitio se pausa; si es otro aparato, este queda de mando de aquel (como «Escuchar en»).
+     */
+    fun tocarEn(destino: String?, lista: List<Cancion>, inicio: Int, nombre: String) {
+        if (lista.isEmpty()) return
+        val ctl = _controlando.value
+        if (destino == null) {
+            if (ctl != null) {
+                sesiones[ctl]?.enviar(JSONObject().put("t", "orden").put("o", "pausar"))
+                ignorarAuto += ctl
+                controlar(null)
+            }
+            Mando.tocar(lista, inicio, nombre = nombre)
+            return
+        }
+        val s = sesiones[destino] ?: run { Avisos.decir("«${nombreDe(destino)}» no está conectado"); return }
+        if (ctl != null && ctl != destino) sesiones[ctl]?.enviar(JSONObject().put("t", "orden").put("o", "pausar"))
+        s.enviar(tocarJson(lista, inicio, 0, true, nombre, poner = true))
+        ignorarAuto -= destino
+        // (aquí se pausa, si sonaba: Mando.alCambiarEnlace)
+        controlar(destino)
+    }
+
     /** Trae aquí lo que suena en [id] (lo mandes o no desde aquí): allí se pausa y queda de mando de este. */
     fun traerDe(id: String) {
         val s = sesiones[id] ?: run { Avisos.decir("«${nombreDe(id)}» no está conectado"); return }
@@ -952,6 +990,8 @@ object Enlace {
                 "pausar" -> if (e.sonando) Mando.alternar()
                 "siguiente" -> Mando.siguiente()
                 "anterior" -> Mando.anterior()
+                // la de antes aunque esta vaya por la mitad (deslizar a pantalla completa en la tablet)
+                "antes" -> Mando.cancionAnterior()
                 "saltar" -> Mando.saltar(j.optLong("ms"))
                 "irA" -> Mando.irA(j.optInt("i"))
                 "quitar" -> Mando.quitar(j.optInt("i"))
@@ -965,6 +1005,7 @@ object Enlace {
                 "vol" -> EnlaceAparato.ponerVolumen(ctx, j.optDouble("v", 1.0).toFloat().coerceIn(0f, 1f))
                 "alFinal" -> j.optJSONObject("c")?.let { o -> resolver(o, de)?.let { Mando.alFinal(it) } }
                 "despues" -> j.optJSONObject("c")?.let { o -> resolver(o, de)?.let { Mando.despues(it) } }
+                "ahora" -> j.optJSONObject("c")?.let { o -> resolver(o, de)?.let { Mando.ahora(it) } }
             }
         } finally {
             ejecutando = false

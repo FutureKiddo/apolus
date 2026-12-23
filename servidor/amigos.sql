@@ -8,6 +8,12 @@
 -- Si el que lo pone ya tenía su propio perfil y era su último aparato, ese
 -- perfil se junta con el del código: sus amigos y solicitudes pasan con él.
 --
+-- Cuentas (opcional): un usuario y una contraseña para tu perfil. Con ellos,
+-- cualquier aparato entra en tu perfil sin tener el otro a mano (como con el
+-- código de 8 letras). La contraseña solo se guarda como bcrypt (pgcrypto): no
+-- se puede leer, ni desde aquí. Un perfil con cuenta no se borra solo al
+-- quedarse sin aparatos: te espera hasta que vuelvas a entrar.
+--
 -- Amistades: A pone el código de B → solicitud; B la acepta (o pone el de A)
 -- → amigos. Cualquiera de los dos la puede quitar.
 --
@@ -84,6 +90,15 @@ create table if not exists public.apolus_fotos (
   cambiada timestamptz not null default now()
 );
 
+-- Tu banner (opcional): una foto ancha (JPEG 2:1, en base64) arriba de tu perfil, en vez de tu color. Como la foto:
+-- aparte, y apolus_perfiles.banner es su versión (cuándo cambió, en ms). Solo lo ven tus amigos y tú.
+alter table public.apolus_perfiles add column if not exists banner bigint;
+create table if not exists public.apolus_banners (
+  perfil uuid primary key references public.apolus_perfiles (id) on delete cascade,
+  datos text not null check (char_length(datos) <= 400000),
+  cambiado timestamptz not null default now()
+);
+
 -- Tu estante: lo que enseñas en tu perfil, aparte de lo de cada lista de amigos (es grande y solo
 -- se pide al abrir tu perfil). Solo con «Compartir lo que escucho» encendido.
 -- {listas: [{n, k, d?, i?, m?, s: [{t, a, r?, p?}]}],                 tus listas y sus canciones
@@ -96,6 +111,22 @@ create table if not exists public.apolus_estantes (
   datos jsonb not null,
   cambiado timestamptz not null default now()
 );
+
+-- Tu cuenta: tu usuario (en minúsculas, único) y tu contraseña (bcrypt). Una por perfil.
+create table if not exists public.apolus_cuentas (
+  perfil uuid primary key references public.apolus_perfiles (id) on delete cascade,
+  usuario text not null unique check (usuario ~ '^[a-z0-9._]{3,24}$'),
+  clave text not null,
+  creada timestamptz not null default now(),
+  cambiada timestamptz not null default now()
+);
+
+-- contraseñas equivocadas por usuario (además de por aparato: cambiar de aparato no da más intentos)
+create table if not exists public.apolus_fallos_cuenta (
+  usuario text not null,
+  en timestamptz not null default now()
+);
+create index if not exists apolus_fallos_cuenta_usuario on public.apolus_fallos_cuenta (usuario, en);
 
 -- ---------------------------------------------------------------- ayudas (no se llaman desde fuera)
 
@@ -132,6 +163,19 @@ language sql stable security definer set search_path = '' as $$
   select count(*) >= maximo from public.apolus_fallos f where f.usuario = yo and f.en > now() - interval '1 hour';
 $$;
 
+-- «  @Alex.M » → «alex.m»
+create or replace function public.apolus_usuario(u text) returns text
+language sql immutable set search_path = '' as $$
+  select lower(regexp_replace(trim(coalesce(u, '')), '^@', ''));
+$$;
+
+-- Demasiadas contraseñas equivocadas: 10 en una hora desde este aparato, u 8 en 15 minutos para ese usuario.
+create or replace function public.apolus_demasiadas_claves(yo uuid, u text) returns boolean
+language sql stable security definer set search_path = '' as $$
+  select public.apolus_demasiados(yo, 10)
+      or (select count(*) >= 8 from public.apolus_fallos_cuenta f where f.usuario = u and f.en > now() - interval '15 minutes');
+$$;
+
 -- ---------------------------------------------------------------- tu perfil
 
 -- Tu perfil (o perfil: null si este aparato aún no tiene).
@@ -146,7 +190,8 @@ begin
   update public.apolus_perfiles x set visto = now() where x.id = p.id;
   return jsonb_build_object(
     'perfil', jsonb_build_object('id', p.id, 'codigo', p.codigo, 'nombre', p.nombre, 'color', p.color, 'compartir', p.compartir,
-                                 'foto', p.foto),
+                                 'foto', p.foto, 'banner', p.banner,
+                                 'usuario', (select k.usuario from public.apolus_cuentas k where k.perfil = p.id)),
     'aparatos', (select count(*) from public.apolus_aparatos a where a.perfil = p.id)
   );
 end $$;
@@ -244,36 +289,22 @@ begin
   );
 end $$;
 
--- Este aparato pasa a usar el perfil de otro aparato tuyo (con el código de 8 letras).
--- Si ya tenía su propio perfil:
---  · y ese perfil está también en otros aparatos, se queda con ellos (este solo se va);
---  · si era su último aparato, ese perfil se junta con el nuevo: sus amigos y sus solicitudes pasan al
---    nuevo (si alguien está en los dos, una sola amistad: aceptada si lo estaba en alguno o si cada uno
---    había pedido al otro; la que hubiera entre los dos perfiles, fuera) y, si el nuevo no tiene foto,
---    también la suya. Luego se borra.
--- Devuelve {ok, error} sin dar error, para que los intentos fallidos se queden apuntados.
-create or replace function public.apolus_unir_aparato(codigo text, aparato text default '') returns jsonb
+-- Este aparato ([yo]) pasa al perfil [destino] (con el código de 8 letras o con tu cuenta). Si ya tenía su propio perfil:
+--  · y ese perfil está también en otros aparatos, o tiene cuenta, se queda como está (este aparato solo se va);
+--  · si era su último aparato (y no tiene cuenta), ese perfil se junta con el nuevo: sus amigos y sus solicitudes pasan
+--    al nuevo (si alguien está en los dos, una sola amistad: aceptada si lo estaba en alguno o si cada uno había pedido
+--    al otro; la que hubiera entre los dos perfiles, fuera) y, si el nuevo no tiene foto, también la suya. Luego se borra.
+create or replace function public.apolus_mover_aparato(yo uuid, destino uuid, aparato text) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
-  yo uuid := (select auth.uid());
-  c text := public.apolus_normal(codigo);
-  destino uuid;
-  antes uuid := public.apolus_mi_perfil();
+  antes uuid := (select a.perfil from public.apolus_aparatos a where a.usuario = yo);
   m public.apolus_amistades;
   n public.apolus_amistades;
   otro uuid;
 begin
-  if yo is null then raise exception 'Sin sesión'; end if;
-  if public.apolus_demasiados(yo, 10) then
-    return jsonb_build_object('ok', false, 'error', 'Demasiados intentos. Espera un rato y vuelve a probar.');
-  end if;
-  select x.perfil into destino from public.apolus_codigos x where x.codigo = c and x.caduca > now();
-  if destino is null then
-    insert into public.apolus_fallos (usuario) values (yo);
-    return jsonb_build_object('ok', false, 'error', 'Ese código no vale o ya ha caducado.');
-  end if;
   if antes is not null and antes <> destino
-     and not exists (select 1 from public.apolus_aparatos a where a.perfil = antes and a.usuario <> yo) then
+     and not exists (select 1 from public.apolus_aparatos a where a.perfil = antes and a.usuario <> yo)
+     and not exists (select 1 from public.apolus_cuentas k where k.perfil = antes) then
     -- era el último aparato de su perfil: ese perfil se junta con el nuevo
     for m in select * from public.apolus_amistades x where x.de = antes or x.para = antes loop
       otro := case when m.de = antes then m.para else m.de end;
@@ -300,16 +331,135 @@ begin
         update public.apolus_perfiles x set foto = (select y.foto from public.apolus_perfiles y where y.id = antes) where x.id = destino;
       end if;
     end if;
+    if not exists (select 1 from public.apolus_banners b where b.perfil = destino) then
+      update public.apolus_banners b set perfil = destino where b.perfil = antes;
+      if found then
+        update public.apolus_perfiles x set banner = (select y.banner from public.apolus_perfiles y where y.id = antes) where x.id = destino;
+      end if;
+    end if;
     delete from public.apolus_perfiles x where x.id = antes;
   end if;
   insert into public.apolus_aparatos (usuario, perfil, nombre) values (yo, destino, left(coalesce(aparato, ''), 40))
   on conflict (usuario) do update set perfil = excluded.perfil, nombre = excluded.nombre;
+end $$;
+
+-- Este aparato pasa a usar el perfil de otro aparato tuyo (con el código de 8 letras; ver apolus_mover_aparato).
+-- Devuelve {ok, error} sin dar error, para que los intentos fallidos se queden apuntados.
+create or replace function public.apolus_unir_aparato(codigo text, aparato text default '') returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  yo uuid := (select auth.uid());
+  c text := public.apolus_normal(codigo);
+  destino uuid;
+begin
+  if yo is null then raise exception 'Sin sesión'; end if;
+  if public.apolus_demasiados(yo, 10) then
+    return jsonb_build_object('ok', false, 'error', 'Demasiados intentos. Espera un rato y vuelve a probar.');
+  end if;
+  select x.perfil into destino from public.apolus_codigos x where x.codigo = c and x.caduca > now();
+  if destino is null then
+    insert into public.apolus_fallos (usuario) values (yo);
+    return jsonb_build_object('ok', false, 'error', 'Ese código no vale o ya ha caducado.');
+  end if;
+  perform public.apolus_mover_aparato(yo, destino, aparato);
   delete from public.apolus_codigos x where x.codigo = c;
   return jsonb_build_object('ok', true) || public.apolus_yo();
 end $$;
 
--- Este aparato deja el perfil (todo = true: borra el perfil entero, con sus amistades).
--- Si era el último aparato del perfil, el perfil se borra también.
+-- ---------------------------------------------------------------- tu cuenta (usuario y contraseña)
+
+-- Si un usuario se puede coger: {ok (si tiene buena forma), libre, error?}. Para decirlo mientras lo escribes.
+create or replace function public.apolus_libre(usuario text) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  u text := public.apolus_usuario(usuario);
+begin
+  if (select auth.uid()) is null then raise exception 'Sin sesión'; end if;
+  if u !~ '^[a-z0-9._]{3,24}$' then
+    return jsonb_build_object('ok', false, 'libre', false, 'error', 'De 3 a 24 letras sin tildes, números, puntos o guiones bajos');
+  end if;
+  return jsonb_build_object('ok', true, 'libre', not exists (select 1 from public.apolus_cuentas k where k.usuario = u));
+end $$;
+
+-- Crea tu cuenta para tu perfil (si este aparato aún no tiene perfil, lo crea con [nombre]). Devuelve tu perfil.
+create or replace function public.apolus_crear_cuenta(usuario text, clave text, nombre text default null, aparato text default '')
+returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  yo uuid := (select auth.uid());
+  pid uuid := public.apolus_mi_perfil();
+  u text := public.apolus_usuario(usuario);
+begin
+  if yo is null then raise exception 'Sin sesión'; end if;
+  if u !~ '^[a-z0-9._]{3,24}$' then raise exception 'El usuario: de 3 a 24 letras sin tildes, números, puntos o guiones bajos'; end if;
+  if char_length(coalesce(clave, '')) < 8 then raise exception 'La contraseña tiene que tener 8 caracteres o más'; end if;
+  if octet_length(clave) > 72 then raise exception 'La contraseña es demasiado larga'; end if;
+  if pid is not null and exists (select 1 from public.apolus_cuentas k where k.perfil = pid) then
+    raise exception 'Tu perfil ya tiene cuenta';
+  end if;
+  if exists (select 1 from public.apolus_cuentas k where k.usuario = u) then raise exception 'Ese usuario ya lo tiene otra persona'; end if;
+  if pid is null then
+    perform public.apolus_crear(nombre, aparato);
+    pid := public.apolus_mi_perfil();
+  end if;
+  insert into public.apolus_cuentas (perfil, usuario, clave) values (pid, u, extensions.crypt(clave, extensions.gen_salt('bf', 10)));
+  return public.apolus_yo();
+exception when unique_violation then
+  raise exception 'Ese usuario ya lo tiene otra persona';
+end $$;
+
+-- Entra con tu usuario y tu contraseña: este aparato pasa a tu perfil (ver apolus_mover_aparato).
+-- Devuelve {ok, error} sin dar error, para que los intentos fallidos se queden apuntados.
+create or replace function public.apolus_entrar(usuario text, clave text, aparato text default '') returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  yo uuid := (select auth.uid());
+  u text := public.apolus_usuario(usuario);
+  k public.apolus_cuentas;
+begin
+  if yo is null then raise exception 'Sin sesión'; end if;
+  if public.apolus_demasiadas_claves(yo, u) then
+    return jsonb_build_object('ok', false, 'error', 'Demasiados intentos. Espera un rato y vuelve a probar.');
+  end if;
+  select * into k from public.apolus_cuentas x where x.usuario = u;
+  if not found or k.clave <> extensions.crypt(coalesce(clave, ''), k.clave) then
+    insert into public.apolus_fallos (usuario) values (yo);
+    insert into public.apolus_fallos_cuenta (usuario) values (u);
+    return jsonb_build_object('ok', false, 'error', 'El usuario o la contraseña no son correctos.');
+  end if;
+  perform public.apolus_mover_aparato(yo, k.perfil, aparato);
+  return jsonb_build_object('ok', true) || public.apolus_yo();
+end $$;
+
+-- Cambia tu contraseña (con la de ahora). {ok, error} sin dar error, como al entrar.
+create or replace function public.apolus_cambiar_clave(actual text, nueva text) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  yo uuid := (select auth.uid());
+  k public.apolus_cuentas;
+begin
+  if yo is null then raise exception 'Sin sesión'; end if;
+  select * into k from public.apolus_cuentas x where x.perfil = public.apolus_mi_perfil();
+  if not found then return jsonb_build_object('ok', false, 'error', 'Tu perfil no tiene cuenta.'); end if;
+  if public.apolus_demasiadas_claves(yo, k.usuario) then
+    return jsonb_build_object('ok', false, 'error', 'Demasiados intentos. Espera un rato y vuelve a probar.');
+  end if;
+  if k.clave <> extensions.crypt(coalesce(actual, ''), k.clave) then
+    insert into public.apolus_fallos (usuario) values (yo);
+    insert into public.apolus_fallos_cuenta (usuario) values (k.usuario);
+    return jsonb_build_object('ok', false, 'error', 'La contraseña de ahora no es esa.');
+  end if;
+  if char_length(coalesce(nueva, '')) < 8 then
+    return jsonb_build_object('ok', false, 'error', 'La contraseña nueva tiene que tener 8 caracteres o más.');
+  end if;
+  if octet_length(nueva) > 72 then return jsonb_build_object('ok', false, 'error', 'La contraseña nueva es demasiado larga.'); end if;
+  update public.apolus_cuentas x set clave = extensions.crypt(nueva, extensions.gen_salt('bf', 10)), cambiada = now()
+  where x.perfil = k.perfil;
+  return jsonb_build_object('ok', true);
+end $$;
+
+-- Este aparato deja el perfil (todo = true: borra el perfil entero, con sus amistades y su cuenta).
+-- Si era el último aparato del perfil y no tiene cuenta, el perfil se borra también (con cuenta, te espera).
 create or replace function public.apolus_salir(todo boolean default false) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -322,7 +472,8 @@ begin
     return;
   end if;
   delete from public.apolus_aparatos a where a.usuario = yo;
-  if not exists (select 1 from public.apolus_aparatos a where a.perfil = pid) then
+  if not exists (select 1 from public.apolus_aparatos a where a.perfil = pid)
+     and not exists (select 1 from public.apolus_cuentas k where k.perfil = pid) then
     delete from public.apolus_perfiles x where x.id = pid;
   end if;
 end $$;
@@ -353,6 +504,21 @@ begin
 end $$;
 
 -- Tu resumen (lo que más escuchas). Sin compartir no se guarda.
+-- Lo que escuchas es tuyo: tus horas y cuántas veces pones cada cosa no salen de tu aparato. Por si las manda una
+-- versión de antes, el servidor las quita también (min, distintas, ms y v, estén donde estén) de tu resumen y tu estante.
+create or replace function public.apolus_sin_cifras(d jsonb) returns jsonb
+language plpgsql immutable set search_path = '' as $$
+begin
+  if jsonb_typeof(d) = 'object' then
+    return (select coalesce(jsonb_object_agg(e.k, public.apolus_sin_cifras(e.v)), '{}'::jsonb)
+            from jsonb_each(d) as e(k, v) where e.k not in ('min', 'distintas', 'ms', 'v'));
+  elsif jsonb_typeof(d) = 'array' then
+    return (select coalesce(jsonb_agg(public.apolus_sin_cifras(e.v) order by e.i), '[]'::jsonb)
+            from jsonb_array_elements(d) with ordinality as e(v, i));
+  end if;
+  return d;
+end $$;
+
 create or replace function public.apolus_resumen(datos jsonb) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -363,7 +529,7 @@ begin
     raise exception 'El resumen no tiene buena forma';
   end if;
   update public.apolus_perfiles x set
-    resumen = case when x.compartir then datos end,
+    resumen = case when x.compartir then public.apolus_sin_cifras(datos) end,
     resumen_en = now(),
     visto = now()
   where x.id = pid;
@@ -451,7 +617,7 @@ begin
     'ahora', floor(extract(epoch from now()) * 1000),
     'amigos', coalesce(jsonb_agg(
         jsonb_build_object('id', p.id, 'nombre', p.nombre, 'color', p.color, 'compartir', p.compartir, 'foto', p.foto,
-                           'visto', floor(extract(epoch from p.visto) * 1000))
+                           'banner', p.banner, 'visto', floor(extract(epoch from p.visto) * 1000))
         || case when p.compartir then jsonb_build_object(
              'sonando', p.sonando,
              'sonando_en', floor(extract(epoch from p.sonando_en) * 1000),
@@ -471,7 +637,7 @@ begin
   return r;
 end $$;
 
--- ---------------------------------------------------------------- tu foto
+-- ---------------------------------------------------------------- tu foto y tu banner
 
 -- Pone tu foto (un JPEG en base64) o la quita (con null o ''). Devuelve tu perfil, como apolus_yo.
 create or replace function public.apolus_poner_foto(datos text default null) returns jsonb
@@ -515,6 +681,46 @@ begin
   return r;
 end $$;
 
+-- Pone tu banner (un JPEG ancho en base64) o lo quita (con null o ''). Devuelve tu perfil, como apolus_yo.
+create or replace function public.apolus_poner_banner(datos text default null) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  pid uuid := public.apolus_mi_perfil();
+  d text := apolus_poner_banner.datos;
+begin
+  if pid is null then raise exception 'Este aparato no tiene perfil'; end if;
+  if coalesce(d, '') = '' then
+    delete from public.apolus_banners x where x.perfil = pid;
+    update public.apolus_perfiles x set banner = null where x.id = pid;
+  else
+    if char_length(d) > 400000 or d !~ '^/9j/[A-Za-z0-9+/]+={0,2}$' then
+      raise exception 'El banner no tiene buena forma';
+    end if;
+    insert into public.apolus_banners as x (perfil, datos, cambiado) values (pid, d, now())
+      on conflict (perfil) do update set datos = excluded.datos, cambiado = excluded.cambiado;
+    update public.apolus_perfiles x set banner = (extract(epoch from clock_timestamp()) * 1000)::bigint where x.id = pid;
+  end if;
+  return public.apolus_yo();
+end $$;
+
+-- El banner de alguien ({datos, v}): el tuyo o el de un amigo. Null si no tiene o no puedes verlo.
+create or replace function public.apolus_banner(otro uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  pid uuid := public.apolus_mi_perfil();
+  r jsonb;
+begin
+  if pid is null then raise exception 'Este aparato no tiene perfil'; end if;
+  if otro <> pid and not exists (
+    select 1 from public.apolus_amistades m
+    where m.aceptada and ((m.de = pid and m.para = otro) or (m.de = otro and m.para = pid))
+  ) then return null; end if;
+  select jsonb_build_object('datos', b.datos, 'v', p.banner) into r
+  from public.apolus_perfiles p join public.apolus_banners b on b.perfil = p.id
+  where p.id = otro;
+  return r;
+end $$;
+
 -- ---------------------------------------------------------------- tu estante y el perfil de un amigo
 
 -- Publica tu estante (ver la tabla). Sin compartir (o con null) se borra.
@@ -532,7 +738,7 @@ begin
     delete from public.apolus_estantes x where x.perfil = p.id;
     return;
   end if;
-  insert into public.apolus_estantes as x (perfil, datos, cambiado) values (p.id, datos, now())
+  insert into public.apolus_estantes as x (perfil, datos, cambiado) values (p.id, public.apolus_sin_cifras(datos), now())
     on conflict (perfil) do update set datos = excluded.datos, cambiado = excluded.cambiado;
 end $$;
 
@@ -557,7 +763,7 @@ begin
   select * into e from public.apolus_estantes x where x.perfil = otro;
   return jsonb_build_object(
     'ahora', floor(extract(epoch from now()) * 1000),
-    'id', p.id, 'nombre', p.nombre, 'color', p.color, 'compartir', p.compartir, 'foto', p.foto,
+    'id', p.id, 'nombre', p.nombre, 'color', p.color, 'compartir', p.compartir, 'foto', p.foto, 'banner', p.banner,
     'visto', floor(extract(epoch from p.visto) * 1000),
     'desde', floor(extract(epoch from desde) * 1000)
   ) || case when p.compartir then jsonb_build_object(
@@ -576,6 +782,16 @@ revoke execute on function public.apolus_letras(int) from public, anon, authenti
 revoke execute on function public.apolus_normal(text) from public, anon, authenticated;
 revoke execute on function public.apolus_vivo(jsonb) from public, anon, authenticated;
 revoke execute on function public.apolus_demasiados(uuid, int) from public, anon, authenticated;
+revoke execute on function public.apolus_usuario(text) from public, anon, authenticated;
+revoke execute on function public.apolus_demasiadas_claves(uuid, text) from public, anon, authenticated;
+revoke execute on function public.apolus_mover_aparato(uuid, uuid, text) from public, anon, authenticated;
+revoke execute on function public.apolus_sin_cifras(jsonb) from public, anon, authenticated;
+revoke execute on function public.apolus_poner_banner(text) from public, anon;
+revoke execute on function public.apolus_banner(uuid) from public, anon;
+revoke execute on function public.apolus_libre(text) from public, anon;
+revoke execute on function public.apolus_crear_cuenta(text, text, text, text) from public, anon;
+revoke execute on function public.apolus_entrar(text, text, text) from public, anon;
+revoke execute on function public.apolus_cambiar_clave(text, text) from public, anon;
 revoke execute on function public.apolus_yo() from public, anon;
 revoke execute on function public.apolus_crear(text, text) from public, anon;
 revoke execute on function public.apolus_cambiar(text, boolean, int) from public, anon;
@@ -608,8 +824,14 @@ grant execute on function public.apolus_quitar(uuid) to authenticated;
 grant execute on function public.apolus_amigos(boolean) to authenticated;
 grant execute on function public.apolus_poner_foto(text) to authenticated;
 grant execute on function public.apolus_foto(uuid) to authenticated;
+grant execute on function public.apolus_poner_banner(text) to authenticated;
+grant execute on function public.apolus_banner(uuid) to authenticated;
 grant execute on function public.apolus_estante(jsonb) to authenticated;
 grant execute on function public.apolus_perfil(uuid) to authenticated;
+grant execute on function public.apolus_libre(text) to authenticated;
+grant execute on function public.apolus_crear_cuenta(text, text, text, text) to authenticated;
+grant execute on function public.apolus_entrar(text, text, text) to authenticated;
+grant execute on function public.apolus_cambiar_clave(text, text) to authenticated;
 
 -- Las tablas, cerradas: todo pasa por las funciones de arriba.
 alter table public.apolus_perfiles enable row level security;
@@ -618,15 +840,26 @@ alter table public.apolus_amistades enable row level security;
 alter table public.apolus_codigos enable row level security;
 alter table public.apolus_fallos enable row level security;
 alter table public.apolus_fotos enable row level security;
+alter table public.apolus_banners enable row level security;
 alter table public.apolus_estantes enable row level security;
+alter table public.apolus_cuentas enable row level security;
+alter table public.apolus_fallos_cuenta enable row level security;
 revoke all on public.apolus_perfiles from anon, authenticated;
 revoke all on public.apolus_aparatos from anon, authenticated;
 revoke all on public.apolus_amistades from anon, authenticated;
 revoke all on public.apolus_codigos from anon, authenticated;
 revoke all on public.apolus_fallos from anon, authenticated;
 revoke all on public.apolus_fotos from anon, authenticated;
+revoke all on public.apolus_banners from anon, authenticated;
 revoke all on public.apolus_estantes from anon, authenticated;
+revoke all on public.apolus_cuentas from anon, authenticated;
+revoke all on public.apolus_fallos_cuenta from anon, authenticated;
+
+-- Lo que ya estaba publicado, sin cifras (0.25: tus horas son solo tuyas).
+update public.apolus_perfiles x set resumen = public.apolus_sin_cifras(x.resumen) where x.resumen is not null;
+update public.apolus_estantes x set datos = public.apolus_sin_cifras(x.datos);
 
 -- Limpieza: los fallos de hace más de un día y los códigos caducados (se llama sola al pedir códigos).
 delete from public.apolus_fallos where en < now() - interval '1 day';
+delete from public.apolus_fallos_cuenta where en < now() - interval '1 day';
 delete from public.apolus_codigos where caduca < now();
