@@ -79,6 +79,8 @@ object Op {
     val mantenerAleatorio = OpSi("mantenerAleatorio", false)
     val omitirSilencios = OpSi("omitirSilencios", false)
     val saltarSiFalla = OpSi("saltarSiFalla", true)
+    /** al acabar lo que pusiste (un álbum, una lista…), siguen sonando canciones parecidas (ver Continuar) */
+    val seguirSonando = OpSi("seguirSonando", true)
 
     // audio lab
     val eq = OpSi("eq", false)
@@ -166,6 +168,15 @@ object Op {
     val marcaIa = OpSi("marcaIa", true)
     /** los artistas que has dicho que no son IA (uno por línea, como los deja Biblioteca.normal) */
     val noEsIa = OpTexto("noEsIa", "")
+    /**
+     * Los temas de temporada (de momento, Navidad: del 1 de diciembre al 6 de enero): «aleatorio» (cada vez que abres
+     * Apolus, uno de los cinco), la clave de uno (siempre ese) o «no».
+     */
+    val temporada = OpTexto("temporada", "aleatorio")
+    /** el tema que salió la última vez (para que el aleatorio no repita) */
+    val temporadaUltimo = OpTexto("temporadaUltimo", "")
+    /** ya has visto la bienvenida (cuenta, tus artistas y el recorrido) */
+    val bienvenida = OpSi("bienvenida", false)
 
     // la letra a tu gusto (lo que tenía el visor de letras de Cristal)
     val visDiseno = OpTexto("visDiseno", "cabecera")

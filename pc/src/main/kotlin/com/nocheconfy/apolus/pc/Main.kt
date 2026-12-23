@@ -58,8 +58,11 @@ import com.nocheconfy.apolus.ui.Preferencias
 fun main(args: Array<String>) {
     // -Dclave=valor también en los argumentos (el Apolus.exe empaquetado no deja pasarlos a Java)
     for (a in args) if (a.startsWith("-D") && '=' in a) System.setProperty(a.substring(2).substringBefore('='), a.substringAfter('='))
+    // internet como el navegador: el proxy y los certificados de Windows (redes de institutos, oficinas…)
+    RedDeWindows.usar()
     if (args.any { it.startsWith("--captura=") || it.startsWith("--prueba") || it.startsWith("--icono=") }) System.setProperty("apolus.prueba", "1")
-    if (args.any { it == "--prueba-marco" || it.startsWith("--prueba-fluidez=") }) System.setProperty("apolus.mudo", "1")
+    // (las capturas, siempre en silencio: un gesto de prueba puede poner a sonar una canción)
+    if (args.any { it == "--prueba-marco" || it.startsWith("--prueba-fluidez=") || it.startsWith("--captura=") }) System.setProperty("apolus.mudo", "1")
     // una sola copia: si Apolus ya está abierto (quizá en segundo plano, en los iconos ocultos), se enseña ese y ya
     if (System.getProperty("apolus.prueba") == null && System.getProperty("apolus.datos") == null && UnaSola.avisarALaOtra()) return
     val ctx = Contexto.app
@@ -90,6 +93,7 @@ fun main(args: Array<String>) {
     }
     args.firstOrNull { it.startsWith("--prueba-entera=") }?.let { return pruebaEntera(it.substringAfter('=')) }
     args.firstOrNull { it.startsWith("--prueba-enlace=") }?.let { return pruebaEnlace(it.substringAfter('=')) }
+    if ("--prueba-escucha" in args) return pruebaEscucha()
     args.firstOrNull { it.startsWith("--prueba-lab=") }?.let { return pruebaLab(it.substringAfter('=')) }
     args.firstOrNull { it.startsWith("--prueba-amigos=") }?.let { return pruebaAmigos(it.substringAfter('=')) }
     if (args.any { it == "--prueba-mini" }) return pruebaMini()
@@ -313,6 +317,8 @@ private fun captura(dir: File, args: Array<String>) {
             else Mando.restaurar()
             // --en=<segundos>: por dónde va (para la letra)
             args.firstOrNull { it.startsWith("--en=") }?.substringAfter('=')?.toLongOrNull()?.let { Mando.saltar(it * 1000) }
+            // --sonar: y que suene (en silencio: las capturas van mudas), p. ej. para ver qué pasa al acabarse la cola
+            if ("--sonar" in args) Mando.alternar()
             Mando.refrescar()
         }
     }
@@ -323,6 +329,30 @@ private fun captura(dir: File, args: Array<String>) {
     args.firstOrNull { it.startsWith("--estilo=") }?.let { Preferencias.ponerEstilo(ctx, it.substringAfter('=')) }
     // --modo=lados|vertical: cómo se pasa de la portada a la letra y la cola en el móvil de pie (solo esta vez, sin guardarlo)
     args.firstOrNull { it.startsWith("--modo=") }?.let { Opciones.probar("cambioVista", it.substringAfter('=')) }
+    // --temporada=nevada|guirnalda|reyes|terciopelo|jersey: con ese tema de temporada
+    // (las capturas, sin tema si no se pide: lo que se enseña en la web no cambia con las fechas)
+    com.nocheconfy.apolus.ui.Temporada.fijado = true
+    // la bienvenida no sale sola en las capturas: --bienvenida=hola|crear|entrar|artistas|listo la enseña en ese paso
+    com.nocheconfy.apolus.ui.Bienvenida.fijada = true
+    args.firstOrNull { it.startsWith("--bienvenida=") }?.let { a ->
+        com.nocheconfy.apolus.ui.Bienvenida.paso = com.nocheconfy.apolus.ui.Bienvenida.Paso.entries.firstOrNull { it.name.equals(a.substringAfter('='), true) }
+    }
+    // --recorrido=N: el recorrido, en su paso N (desde 0)
+    args.firstOrNull { it.startsWith("--recorrido=") }?.substringAfter('=')?.toIntOrNull()?.let { n ->
+        com.nocheconfy.apolus.ui.Recorrido.empezar()
+        com.nocheconfy.apolus.ui.Recorrido.paso = n
+    }
+    args.firstOrNull { it.startsWith("--temporada=") }?.let { com.nocheconfy.apolus.ui.Temporada.tema = com.nocheconfy.apolus.ui.TemaNavidad.de(it.substringAfter('=')) }
+    // --odisea=N: tu Odisea (el resumen del año), quieta en su pantalla N (desde 0), aunque no sea diciembre.
+    // --odisea=N:pregunta, con las preguntas sin responder; --odisea=N:mover, sin quedarse quieta (para --video)
+    args.firstOrNull { it.startsWith("--odisea=") }?.substringAfter('=')?.let { a ->
+        val n = a.substringBefore(':').toIntOrNull() ?: return@let
+        val extra = a.substringAfter(':', "")
+        com.nocheconfy.apolus.datos.Odisea.forzada = true
+        com.nocheconfy.apolus.ui.OdiseaVista.fija = extra != "mover"
+        com.nocheconfy.apolus.ui.OdiseaVista.pregunta = extra == "pregunta"
+        com.nocheconfy.apolus.ui.OdiseaVista.abrir(n)
+    }
     // --mezclas=trap argentino,city pop: marca esas ondas y hace «Tus mezclas» antes de las capturas (como mucho 3 min)
     args.firstOrNull { it.startsWith("--mezclas=") }?.let { a ->
         val m = com.nocheconfy.apolus.datos.Mezclas
@@ -337,6 +367,23 @@ private fun captura(dir: File, args: Array<String>) {
         for (x in m.mezclas.value) println("mezcla ${x.kicker} «${x.titulo}» (${x.canciones.size}): ${x.detalle} · " +
             x.canciones.take(6).joinToString(" / ") { it.titulo + " — " + it.artista })
         println("mezclas en ${System.currentTimeMillis() - t0} ms")
+    }
+    // --continuar: las que seguirían a la cola de ahora al acabarse («Reproducción automática»)
+    if ("--continuar" in args) runBlocking {
+        val e = Mando.estado.value
+        val cola = listOfNotNull(e.cancion) + e.siguientes.map { it.second }
+        val t0 = System.currentTimeMillis()
+        val l = com.nocheconfy.apolus.datos.Continuar.parecidas(cola)
+        println("continuar: ${l.size} en ${System.currentTimeMillis() - t0} ms tras «${cola.lastOrNull()?.titulo}» (${cola.size} en la cola): " +
+            l.take(10).joinToString(" / ") { it.titulo + " — " + it.artista + if (it.red != null) " [yt]" else " [tuya]" })
+    }
+    // --oraculo: la cola de «Girar» (tu música y las de fuera según tus gustos)
+    if ("--oraculo" in args) {
+        com.nocheconfy.apolus.datos.Mezclas.cargar(ctx)
+        val t0 = System.currentTimeMillis()
+        val l = com.nocheconfy.apolus.datos.Oraculo.cola(ctx)
+        println("oraculo: ${l.size} canciones (${l.count { it.red != null }} de fuera) en ${System.currentTimeMillis() - t0} ms: " +
+            l.take(14).joinToString(" / ") { it.titulo + " — " + it.artista + if (it.red != null) " [yt]" else " [tuya]" })
     }
     // --descubrir: rehace las filas de Buscar antes de las capturas (con internet; como mucho 90 s) y cuenta qué salió
     if ("--descubrir" in args) runBlocking {
@@ -441,8 +488,22 @@ private fun captura(dir: File, args: Array<String>) {
         com.nocheconfy.apolus.ui.CarruselDePrueba.pagina = 0
         com.nocheconfy.apolus.ui.CarruselDePrueba.fraccion = 0f
         com.nocheconfy.apolus.ui.CarruselDePrueba.opciones = false
+        com.nocheconfy.apolus.ui.MenuCancion.cerrar()
+        com.nocheconfy.apolus.ui.MenuCancionDePrueba.sub = null
         when {
             v == "inicio" -> nav.seccion = Seccion.Inicio
+            // --ver=menu-cancion:raton|dedo[:listas|artistas][:biblioteca]: el menú de una canción (la que suena), ya
+            // abierto: con el ratón (donde estaría el puntero) o con el dedo (desde abajo); con su parte de al lado abierta
+            v.startsWith("menu-cancion") -> {
+                com.nocheconfy.apolus.datos.Mezclas.cargar(ctx)
+                val partes = v.split(':')
+                com.nocheconfy.apolus.ui.MenuCancionDePrueba.sub = partes.firstOrNull { it == "listas" || it == "artistas" }
+                nav.seccion = if ("biblioteca" in partes) Seccion.Biblioteca else Seccion.Inicio
+                val c = Mando.estado.value.cancion ?: Biblioteca.canciones.value.firstOrNull()
+                if (c != null) com.nocheconfy.apolus.ui.MenuCancion.abrir(
+                    c, if (partes.getOrNull(1) == "dedo") null else androidx.compose.ui.geometry.Offset(ancho * 0.42f, alto * 0.22f),
+                )
+            }
             v.startsWith("buscar") -> {
                 nav.seccion = Seccion.Buscar
                 val q = v.substringAfter(':', "")
@@ -650,6 +711,8 @@ private fun captura(dir: File, args: Array<String>) {
                 runCatching { com.nocheconfy.apolus.plataforma.Imagenes.foto(File(v.substringAfter(':')).readBytes(), 1600) }
                     .onSuccess { com.nocheconfy.apolus.ui.FotoAlAbrir.img = it }.onFailure { println("recortar: ${it.message}") }
             }
+            // --ver=banner:<ruta de una foto> (encuadrar esa foto como tu banner)
+            v.startsWith("banner:") -> { com.nocheconfy.apolus.amigos.Amigos.simular(); fotosDePrueba() }
             // --ver=artista:Milo J (su página, con lo de internet)
             v.startsWith("artista:") -> nav.abrir(Pagina.ArtistaDeRed(com.nocheconfy.apolus.red.ArtistaRed("", v.substringAfter(':'), null)))
             // --ver=album-red:<búsqueda> (el primer álbum de internet que salga)
@@ -679,6 +742,18 @@ private fun captura(dir: File, args: Array<String>) {
                 nav.abrir(Pagina.Lista("Artista", n, Biblioteca.canciones.value.filter { it.artistaPrincipal == n }, circular = true))
             }
         }
+        // --banner=<ruta de una foto>: tu perfil (de mentira) con esa foto de banner, recortada al centro en 2:1
+        args.firstOrNull { it.startsWith("--banner=") }?.let { a ->
+            runCatching {
+                val img = com.nocheconfy.apolus.plataforma.Imagenes.foto(File(a.substringAfter('=')).readBytes(), 1600)
+                val h = minOf(img.height.toFloat(), img.width / 2f)
+                val jpeg = com.nocheconfy.apolus.plataforma.Imagenes.jpegRecorte(img, (img.width - h * 2f) / 2f, (img.height - h) / 2f, h * 2f, h, 1280, 640)
+                runBlocking { com.nocheconfy.apolus.amigos.Amigos.ponerBanner(jpeg) }
+            }.onFailure { println("banner: ${it.message}") }
+        }
+        val fotoBanner = if (v.startsWith("banner:")) runCatching {
+            com.nocheconfy.apolus.plataforma.Imagenes.foto(File(v.substringAfter(':')).readBytes(), 1600)
+        }.getOrNull() else null
         // todo en un solo hilo (el bucle de runBlocking): si los delay() de las animaciones vuelven desde otro hilo,
         // ImageComposeScene puede bloquearse (dos cerrojos cruzados entre el reloj de fotogramas y su repartidor)
         runBlocking {
@@ -696,6 +771,10 @@ private fun captura(dir: File, args: Array<String>) {
                         androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF09090A)).padding(24.dp),
                         contentAlignment = androidx.compose.ui.Alignment.Center,
                     ) { com.nocheconfy.apolus.ui.EncuadreFoto(recorte, {}, {}) }
+                    fotoBanner != null -> androidx.compose.foundation.layout.Box(
+                        androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF09090A)).padding(18.dp),
+                        contentAlignment = androidx.compose.ui.Alignment.Center,
+                    ) { com.nocheconfy.apolus.ui.EncuadreBannerVista(fotoBanner, null, {}, {}) }
                     // --ver=anadir: «Añadir amigos» (el diálogo, sobre el fondo)
                     v == "anadir" -> androidx.compose.foundation.layout.Box(
                         androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF09090A)).padding(24.dp),
@@ -741,9 +820,71 @@ private fun captura(dir: File, args: Array<String>) {
             // --gesto=x1:y1:x2:y2 (píxeles): a los 2 s, un dedo pulsa en (x1, y1), arrastra hasta (x2, y2) y suelta
             var gesto = args.firstOrNull { it.startsWith("--gesto=") }?.substringAfter('=')?.split(':')?.mapNotNull { it.toFloatOrNull() }
                 ?.takeIf { it.size == 4 }
+            // --clic-derecho=x:y (píxeles): a los 2 s, el botón derecho del ratón ahí · --mantener=x:y: a los 2 s, un dedo
+            // que se queda quieto ahí 0,8 s y se levanta (los dos dicen después si se abrió el menú de una canción)
+            var clicDerecho = args.firstOrNull { it.startsWith("--clic-derecho=") }?.substringAfter('=')?.split(':')?.mapNotNull { it.toFloatOrNull() }
+                ?.takeIf { it.size == 2 }
+            var mantener = args.firstOrNull { it.startsWith("--mantener=") }?.substringAfter('=')?.split(':')?.mapNotNull { it.toFloatOrNull() }
+                ?.takeIf { it.size == 2 }
+            // --doble-toque=x:y (píxeles): a los 2 s, dos toques de dedo seguidos ahí (dice después si suena o no)
+            var dobleToque = args.firstOrNull { it.startsWith("--doble-toque=") }?.substringAfter('=')?.split(':')?.mapNotNull { it.toFloatOrNull() }
+                ?.takeIf { it.size == 2 }
             while (System.currentTimeMillis() < fin) {
                 val img = escena.render(t)
                 val ya = System.currentTimeMillis() - inicio
+                val cd = clicDerecho
+                if (cd != null && ya >= 2000) {
+                    clicDerecho = null
+                    val antes = Mando.estado.value.cancion?.titulo
+                    val p = androidx.compose.ui.geometry.Offset(cd[0], cd[1])
+                    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+                    run {
+                        val raton = androidx.compose.ui.input.pointer.PointerType.Mouse
+                        escena.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Move, p, timeMillis = t / 1_000_000, type = raton)
+                        t += 16_000_000; escena.render(t)
+                        escena.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, p, timeMillis = t / 1_000_000, type = raton,
+                            buttons = androidx.compose.ui.input.pointer.PointerButtons(isSecondaryPressed = true),
+                            button = androidx.compose.ui.input.pointer.PointerButton.Secondary)
+                        t += 90_000_000; escena.render(t)
+                        escena.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, p, timeMillis = t / 1_000_000, type = raton,
+                            buttons = androidx.compose.ui.input.pointer.PointerButtons(),
+                            button = androidx.compose.ui.input.pointer.PointerButton.Secondary)
+                    }
+                    t += 16_000_000; escena.render(t)
+                    println("clic derecho: menú de «${com.nocheconfy.apolus.ui.MenuCancion.abierto?.c?.titulo}» en ${com.nocheconfy.apolus.ui.MenuCancion.abierto?.donde} · suena «$antes» → «${Mando.estado.value.cancion?.titulo}»")
+                }
+                val dt = dobleToque
+                if (dt != null && ya >= 2000) {
+                    dobleToque = null
+                    val antes = Mando.estado.value.sonando
+                    val p = androidx.compose.ui.geometry.Offset(dt[0], dt[1])
+                    val dedo = androidx.compose.ui.input.pointer.PointerType.Touch
+                    repeat(2) {
+                        @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+                        escena.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, p, timeMillis = t / 1_000_000, type = dedo)
+                        t += 50_000_000; escena.render(t); kotlinx.coroutines.delay(50)
+                        @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+                        escena.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, p, timeMillis = t / 1_000_000, type = dedo)
+                        t += 90_000_000; escena.render(t); kotlinx.coroutines.delay(90)
+                    }
+                    kotlinx.coroutines.delay(300)
+                    println("doble toque: sonaba $antes → suena ${Mando.estado.value.sonando} · vista ${nav.vista}")
+                }
+                val mt = mantener
+                if (mt != null && ya >= 2000) {
+                    mantener = null
+                    val antes = Mando.estado.value.cancion?.titulo
+                    val p = androidx.compose.ui.geometry.Offset(mt[0], mt[1])
+                    val dedo = androidx.compose.ui.input.pointer.PointerType.Touch
+                    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+                    escena.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Press, p, timeMillis = t / 1_000_000, type = dedo)
+                    // con delay(): así corre el reloj de «mantener» (va en este mismo hilo)
+                    repeat(25) { t += 33_000_000; escena.render(t); kotlinx.coroutines.delay(33) }
+                    @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+                    escena.sendPointerEvent(androidx.compose.ui.input.pointer.PointerEventType.Release, p, timeMillis = t / 1_000_000, type = dedo)
+                    t += 16_000_000; escena.render(t)
+                    println("mantener: menú de «${com.nocheconfy.apolus.ui.MenuCancion.abierto?.c?.titulo}» (desde abajo: ${com.nocheconfy.apolus.ui.MenuCancion.abierto?.donde == null}) · suena «$antes» → «${Mando.estado.value.cancion?.titulo}»")
+                }
                 val g = gesto
                 if (g != null && ya >= 2000) {
                     gesto = null
@@ -816,7 +957,17 @@ private fun captura(dir: File, args: Array<String>) {
                 resumen("parándose", medir(60) { false })
                 File(dir, nombreCaptura(v) + "-rueda.png").writeBytes(escena.render(t).encodeToData()!!.bytes)
             }
+            // --video=N: N fotogramas más, cada 1/30 s (nombre-v000.png…), para montar un vídeo de las animaciones
+            args.firstOrNull { it.startsWith("--video=") }?.substringAfter('=')?.toIntOrNull()?.let { n ->
+                for (k in 0 until n) {
+                    t += 33_333_333
+                    val f = escena.render(t)
+                    File(dir, nombreCaptura(v) + "-v" + k.toString().padStart(3, '0') + ".png").writeBytes(f.encodeToData()!!.bytes)
+                    kotlinx.coroutines.yield()
+                }
+            }
             val img = escena.render(t)
+            if ("--sonar" in args) Mando.estado.value.let { e -> println("sonar: suena «${e.cancion?.titulo}» (${if (e.sonando) "sonando" else "parada"}) · ${e.siguientes.size} detrás: " + e.siguientes.take(4).joinToString(" / ") { it.second.titulo + " — " + it.second.artista }) }
             if (args.any { it.startsWith("--gesto=") }) println("gesto: suena «${Mando.estado.value.cancion?.titulo}» · página ${nav.pila.lastOrNull()?.let { it::class.simpleName + " " + (it as? Pagina.ArtistaDeRed)?.artista?.nombre.orEmpty() }} · vista ${nav.vista} · reproductor ${if (nav.reproductor) "abierto" else "cerrado"}")
             File(dir, nombreCaptura(v) + ".png").writeBytes(img.encodeToData()!!.bytes)
             escena.close()

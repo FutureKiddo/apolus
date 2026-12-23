@@ -1,7 +1,7 @@
 // El perfil (0.18): el de cada amigo y el tuyo («Tú»), como «Perfil con banner» de la variación «Color de portada».
 //  · Arriba, un banner con su color: un fondo oscuro de su tono y dos círculos de luz que se salen por los bordes. Su
 //    foto (o sus iniciales) va montada encima con un aro negro y, a su derecha, la pastilla «Amigos». Debajo, su nombre
-//    en grande y una línea: desde cuándo sois amigos, cuántas listas tiene y cuánto ha escuchado.
+//    en grande y una línea: desde cuándo sois amigos y cuántas listas tiene (cuánto escucha es solo suyo).
 //  · Lo que suena ahora (con «Escuchar»), sus listas en tarjetas (las de dibujo, con su dibujo en un círculo de
 //    cristal) y «Lo que más escucha» con tres pestañas: canciones, álbumes y artistas.
 //  · La página se tiñe de su color por arriba (el tinte se va al bajar) y los botones también llevan su color.
@@ -9,6 +9,10 @@
 // las demás detrás, en su orden, según se van encontrando.
 package com.nocheconfy.apolus.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,6 +52,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -60,10 +65,13 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -78,11 +86,13 @@ import androidx.compose.ui.window.Dialog
 import com.nocheconfy.apolus.amigos.Amigo
 import com.nocheconfy.apolus.amigos.Amigos
 import com.nocheconfy.apolus.amigos.ArtistaAmigo
+import com.nocheconfy.apolus.amigos.Banners
 import com.nocheconfy.apolus.amigos.ListaAmigo
 import com.nocheconfy.apolus.amigos.PerfilAmigo
 import com.nocheconfy.apolus.amigos.Pista
 import com.nocheconfy.apolus.amigos.Sonando
 import com.nocheconfy.apolus.datos.Biblioteca
+import com.nocheconfy.apolus.datos.Portadas
 import com.nocheconfy.apolus.musica.EstadoMusica
 import com.nocheconfy.apolus.musica.Mando
 import com.nocheconfy.apolus.plataforma.Dispositivo
@@ -138,8 +148,55 @@ fun BannerPerfil(tono: Int, modifier: Modifier = Modifier) {
     )
 }
 
+/** El banner con foto de [id] (versión [v]) si tiene: de memoria al momento; si no, de lo guardado o del servidor. */
+@Composable
+fun rememberBanner(id: String?, v: Long?): ImageBitmap? {
+    val img by produceState(if (id != null && v != null) Banners.enMemoria(id, v) else null, id, v) {
+        value = if (id != null && v != null) Banners.cargar(id, v) else null
+    }
+    return img
+}
+
+/** El color de un perfil: el de la foto de su banner si tiene; si no, su tono. */
+@Composable
+fun rememberColorPerfil(tono: Int, id: String?, banner: Long?): Color {
+    val img = rememberBanner(id, banner)
+    val deFoto by produceState<Color?>(null, img) { value = img?.let { Color(Portadas.colorDeImagen("banner-$id-$banner", it)) } }
+    val c by animateColorAsState(deFoto?.let { luzDe(it) } ?: colorVivo(tono), tween(700), label = "colorPerfil")
+    return c
+}
+
 /**
- * La cabecera de un perfil: el banner de [tono] (con Volver a la izquierda y lo de [arriba] a la derecha), la foto
+ * El fondo del banner: la foto de su banner (versión [banner]) si tiene, con un velo arriba para los botones y otro
+ * abajo para la foto montada; si no (o mientras llega), el de su color ([BannerPerfil]). [foto]: una ya cargada (la
+ * vista previa al encuadrarlo).
+ */
+@Composable
+fun FondoPerfil(tono: Int, id: String?, banner: Long?, modifier: Modifier = Modifier, foto: ImageBitmap? = null) {
+    val cargada = rememberBanner(id, banner)
+    val img = foto ?: cargada
+    // la última que hubo, para que al quitarla se vaya apagando en vez de desaparecer de golpe
+    var ultima by remember { mutableStateOf<ImageBitmap?>(null) }
+    if (img != null) ultima = img
+    val alfa by animateFloatAsState(if (img != null) 1f else 0f, tween(if (img != null) 450 else 300), label = "banner")
+    Box(modifier.clipToBounds()) {
+        BannerPerfil(tono, Modifier.matchParentSize())
+        val mostrada = img ?: ultima
+        if (mostrada != null && alfa > 0f) {
+            Image(mostrada, null, Modifier.matchParentSize().graphicsLayer { alpha = alfa }, contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High)
+            Spacer(
+                Modifier.matchParentSize().graphicsLayer { alpha = alfa }.background(
+                    Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.42f), 0.38f to Color.Transparent, 0.7f to Color.Transparent,
+                        1f to Color.Black.copy(alpha = 0.38f))
+                )
+            )
+        }
+    }
+}
+
+/**
+ * La cabecera de un perfil: el banner de [tono] o su foto de banner ([banner]; con Volver a la izquierda y lo de [arriba] a la derecha), la foto
  * montada sobre su borde de abajo con [pastilla] a su derecha, el nombre en grande y [linea] debajo. [alFoto]: la foto
  * se puede tocar (la tuya, para cambiarla: lleva una camarita).
  */
@@ -147,11 +204,12 @@ fun BannerPerfil(tono: Int, modifier: Modifier = Modifier) {
 fun CabeceraPerfil(
     nombre: String, tono: Int, id: String?, foto: Long?, linea: String, nav: Navegacion,
     arriba: @Composable RowScope.() -> Unit = {}, pastilla: @Composable () -> Unit = {}, alFoto: (() -> Unit)? = null,
+    banner: Long? = null,
 ) {
     val ancha = LocalEscritorio.current
     Column(Modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth()) {
-            BannerPerfil(tono, Modifier.matchParentSize())
+            FondoPerfil(tono, id, banner, Modifier.matchParentSize())
             Spacer(Modifier.statusBarsPadding().height(if (ancha) 190.dp else 150.dp))
             Row(
                 Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
@@ -434,8 +492,8 @@ fun AmigoPantalla(p: Pagina.Amigo, nav: Navegacion, estado: EstadoMusica) {
     val perfil = perfiles[p.id]
     val mio = yo?.takeIf { it.id == p.id }
     val a = lista.amigos.firstOrNull { it.id == p.id } ?: mio?.let { m ->
-        perfil?.amigo?.copy(nombre = m.nombre, color = m.color, foto = m.foto, compartir = m.compartir)
-            ?: Amigo(m.id, m.nombre, m.color, m.compartir, System.currentTimeMillis(), null, null, m.foto)
+        perfil?.amigo?.copy(nombre = m.nombre, color = m.color, foto = m.foto, compartir = m.compartir, banner = m.banner)
+            ?: Amigo(m.id, m.nombre, m.color, m.compartir, System.currentTimeMillis(), null, null, m.foto, m.banner)
     }
     val esYo = mio != null
     val ahora = lista.ahora()
@@ -444,7 +502,8 @@ fun AmigoPantalla(p: Pagina.Amigo, nav: Navegacion, estado: EstadoMusica) {
     var pestana by rememberSaveable(p.id) { mutableStateOf(PestanaAlAbrir.n) }
     var todas by rememberSaveable(p.id) { mutableStateOf(false) }
     val tono = a?.color ?: perfil?.amigo?.color ?: 0
-    val color = colorVivo(tono)
+    val banner = a?.banner ?: perfil?.amigo?.banner
+    val color = rememberColorPerfil(tono, p.id, banner)
     val desplazado = rememberLazyListState()
     CompositionLocalProvider(LocalAcento provides luzDe(color)) {
         Box(Modifier.fillMaxSize()) {
@@ -461,6 +520,7 @@ fun AmigoPantalla(p: Pagina.Amigo, nav: Navegacion, estado: EstadoMusica) {
                             if (esYo) PastillaPerfil("Editar perfil", Ic.Pincel) { nav.abrir(Pagina.EditarPerfil) }
                             else if (a != null) PastillaPerfil("Amigos", Ic.Amigos) { menu = true }
                         },
+                        banner = banner,
                     )
                 }
                 if (a == null) {
@@ -527,12 +587,14 @@ fun AmigoPantalla(p: Pagina.Amigo, nav: Navegacion, estado: EstadoMusica) {
                             }
                         },
                         "Álbumes" to e?.discos.orEmpty().map { d ->
-                            Destacada(d.titulo, d.artista, "${d.veces}", { m ->
+                            Destacada(d.titulo, d.artista, if (d.veces > 0) "${d.veces}" else "", { m ->
                                 PortadaPista(d.pistas.firstOrNull() ?: Pista(d.titulo, d.artista, portada = d.portada), m, lado = 128, forma = esquinas(14))
                             }) { nav.abrir(Pagina.ListaDeAmigo(a.nombre, disco = d)) }
                         },
                         "Artistas" to artistas.map { x ->
-                            Destacada(x.nombre, tiempoCorto(x.ms), "", { m -> FotoArtista(x.nombre, x.portada, m) }) { abrirArtistaPorNombre(nav, x.nombre) }
+                            Destacada(x.nombre, if (x.ms > 0) tiempoCorto(x.ms) else "Artista", "", { m -> FotoArtista(x.nombre, x.portada, m) }) {
+                                abrirArtistaPorNombre(nav, x.nombre)
+                            }
                         },
                     ),
                     pestana, { pestana = it; todas = false }, todas, { todas = !todas },
@@ -575,15 +637,14 @@ fun AmigoPantalla(p: Pagina.Amigo, nav: Navegacion, estado: EstadoMusica) {
 }
 
 /**
- * La línea de debajo de su nombre: desde cuándo sois amigos, cuántas listas tiene y cuánto ha escuchado. [esYo]: la
- * tuya, tal como la ven («Así te ven tus amigos»).
+ * La línea de debajo de su nombre: desde cuándo sois amigos y cuántas listas tiene (cuánto ha escuchado es solo suyo,
+ * desde la 0.25). [esYo]: la tuya, tal como la ven («Así te ven tus amigos»).
  */
 private fun lineaPerfil(a: Amigo, perfil: PerfilAmigo?, ahora: Long, esYo: Boolean = false): String = buildList {
     if (esYo) add("Tu perfil")
     else perfil?.desde?.let { add("Amigos desde ${mesDe(it)}") }
     if (a.compartir) {
         perfil?.estante?.listas?.size?.takeIf { it > 0 }?.let { add(if (it == 1) "1 lista" else "$it listas") }
-        a.resumen?.minutos?.takeIf { it > 0 }?.let { add(if (it >= 120) "${it / 60} h escuchadas" else "$it min escuchados") }
     }
     if (size < 2 && !esYo) add("Activo ${haceCuanto(a.visto, ahora)}")
 }.joinToString(" · ")
@@ -656,7 +717,8 @@ fun ListaAmigoPantalla(p: Pagina.ListaDeAmigo, nav: Navegacion, estado: EstadoMu
                     val imagen: @Composable (Modifier) -> Unit = { m ->
                         PortadaPista(pistas.firstOrNull() ?: Pista(d.titulo, d.artista, portada = d.portada), m, lado = 640, forma = esquinas(if (escritorio) 10 else 20))
                     }
-                    val cuenta = "${cuantas(pistas.size)} · ${p.de} lo ha puesto ${d.veces} ${if (d.veces == 1) "vez" else "veces"}"
+                    val cuenta = if (d.veces > 0) "${cuantas(pistas.size)} · ${p.de} lo ha puesto ${d.veces} ${if (d.veces == 1) "vez" else "veces"}"
+                    else "${cuantas(pistas.size)} · de ${p.de}"
                     if (escritorio) CabeceraLista(d.artista, d.titulo, "Álbum · $cuenta", muestra, nav, imagen, alReproducir, alMezclar, tinte = tinte,
                         alKicker = { abrirArtistaPorNombre(nav, d.artista) })
                     else Column {

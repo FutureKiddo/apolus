@@ -745,7 +745,7 @@ private fun EstiloPortada(s: Sonando) {
     Column(Modifier.fillMaxSize().statusBarsPadding().then(if (paneles) Modifier else Modifier.navigationBarsPadding())) {
         Spacer(Modifier.height(30.dp))
         CabeceraReproductor(s, Modifier.fillMaxWidth().then(s.arrastre).padding(horizontal = 18.dp))
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().then(s.arrastre), contentAlignment = Alignment.Center) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().zona("rep-portada").then(s.arrastre), contentAlignment = Alignment.Center) {
             if (lados) CarruselPortada(s, carrusel, escala, maxWidth, maxHeight)
             else PortadaConOpciones(s, minOf(maxWidth - 56.dp, maxHeight - 24.dp).coerceAtLeast(120.dp), escala)
         }
@@ -797,7 +797,7 @@ internal fun CabeceraReproductor(s: Sonando, modifier: Modifier = Modifier) {
                 BotonAparatos()
                 Spacer(Modifier.width(8.dp))
             }
-            BotonIcono(Ic.Mas, "Más opciones", tam = 40.dp, iconoTam = 18.dp, fondo = Color.White.copy(alpha = 0.1f)) { s.nav.menu = true }
+            BotonIcono(Ic.Mas, "Más opciones", Modifier.zona("rep-menu"), tam = 40.dp, iconoTam = 18.dp, fondo = Color.White.copy(alpha = 0.1f)) { s.nav.menu = true }
         },
     ) {
         SonandoDesde(s.estado.desde)

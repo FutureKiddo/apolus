@@ -113,6 +113,12 @@ class Servicio : MediaSessionService() {
     /** la pareja (esta → siguiente) que no llegó a tiempo de mezclarse: esa vez van seguidas */
     private var sinMezcla: String? = null
 
+    // «Reproducción automática» (ver Continuar)
+    /** buscando ya las que seguirán a esta cola (para no pedirlas dos veces) */
+    private var buscandoMas: kotlinx.coroutines.Job? = null
+    /** la cola se ha acabado mientras se buscaban: en cuanto lleguen, suenan */
+    private var esperandoMas = false
+
     override fun onCreate() {
         super.onCreate()
         Opciones.cargar(this)
@@ -260,6 +266,7 @@ class Servicio : MediaSessionService() {
                 reloj.removeCallbacks(tic)
                 reloj.postDelayed(tic, 15_000)
                 fallosSeguidos = 0
+                seguirSiAcaba()
             } else {
                 cerrarTramo(exo)
                 reloj.removeCallbacks(tic)
@@ -290,6 +297,16 @@ class Servicio : MediaSessionService() {
             guardarEstado()
             avisarAmigos(exo)
             vigilar()
+            seguirSiAcaba()
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (pieza !== suena) return
+            // se ha acabado la cola: si aún se buscan las que siguen (o ni se empezó), suenan en cuanto lleguen
+            if (playbackState == Player.STATE_ENDED && Op.seguirSonando.v && sesion?.player === local) {
+                esperandoMas = true
+                seguirSiAcaba()
+            }
         }
 
         override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
@@ -531,6 +548,45 @@ class Servicio : MediaSessionService() {
         guardarEstado()
         avisarAmigos(b)
         Log.d(TRAZA, "mezcla: entra «${plan.item.mediaMetadata.title}» a los $posA ms de la anterior (se calla a los ${plan.fin})")
+        seguirSiAcaba()
+    }
+
+    /**
+     * «Reproducción automática»: si la que suena es la última de la cola (y no se repite nada), se buscan ya canciones
+     * parecidas y se añaden detrás, para que al acabar esta siga sonando (con su mezcla, como las demás). Si la cola ya
+     * se había acabado, la primera de las nuevas suena en cuanto llegan.
+     */
+    private fun seguirSiAcaba() {
+        if (sesion?.player !== local) return  // mandas otro aparato: allí decide él
+        val p = exo
+        val n = p.mediaItemCount
+        if (n == 0 || (!p.playWhenReady && !esperandoMas)) return
+        if (!com.nocheconfy.apolus.datos.Continuar.toca(p.repeatMode == Player.REPEAT_MODE_OFF, p.nextMediaItemIndex == C.INDEX_UNSET)) {
+            esperandoMas = false
+            return
+        }
+        if (buscandoMas?.isActive == true) return
+        val ids = (0 until n).map { p.getMediaItemAt(it).mediaId }
+        // lo que ha sonado, con la de ahora la última (es la que más cuenta)
+        val base = ids.mapNotNull { it.toLongOrNull()?.let(Biblioteca::cancion) }.toMutableList()
+        p.currentMediaItem?.mediaId?.toLongOrNull()?.let(Biblioteca::cancion)?.let { base.remove(it); base += it }
+        buscandoMas = alcance.launch {
+            val mas = runCatching { com.nocheconfy.apolus.datos.Continuar.parecidas(base) }.getOrDefault(emptyList())
+            val q = exo
+            // mientras tanto has puesto otra cola (o mandas otro aparato): nada que hacer
+            val ahora = (0 until q.mediaItemCount).map { q.getMediaItemAt(it).mediaId }
+            if (mas.isEmpty() || ahora != ids || sesion?.player !== local) { esperandoMas = false; return@launch }
+            val acabada = esperandoMas || q.playbackState == Player.STATE_ENDED
+            esperandoMas = false
+            q.addMediaItems(mas.map { it.item() })
+            if (acabada) {
+                q.seekTo(n, 0)
+                q.prepare()
+                q.play()
+            }
+            guardarEstado()
+            vigilar()
+        }
     }
 
     /** [b], que ya tiene puesta la canción [indice] de la cola de [a], se queda con toda la cola de [a]. */

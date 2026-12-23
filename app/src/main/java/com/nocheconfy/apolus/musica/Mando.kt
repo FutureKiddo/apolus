@@ -135,6 +135,14 @@ object Mando {
 
     fun siguiente() = controlador?.seekToNext() ?: Unit
     fun anterior() = controlador?.seekToPrevious() ?: Unit
+
+    /** La canción de antes, aunque esta vaya ya por la mitad (al deslizar el reproductor a pantalla completa). */
+    fun cancionAnterior() {
+        val enlace = com.nocheconfy.apolus.enlace.Enlace
+        if (enlace.controlando.value != null) { enlace.mandar("antes"); return }
+        val k = controlador ?: return
+        if (k.hasPreviousMediaItem()) k.seekToPreviousMediaItem() else k.seekTo(0)
+    }
     fun saltar(ms: Long) = controlador?.seekTo(ms.coerceAtLeast(0)) ?: Unit
     fun irA(indice: Int) = controlador?.let { it.seekToDefaultPosition(indice); it.play() } ?: Unit
     fun quitar(indice: Int) = controlador?.removeMediaItem(indice) ?: Unit
@@ -148,6 +156,22 @@ object Mando {
         val k = controlador ?: return
         if (k.mediaItemCount == 0) return tocar(listOf(c))
         k.addMediaItem(c.item())
+    }
+
+    /**
+     * «Reproducir ahora» (el menú de una canción): [c] suena ya, sin perder la cola (entra justo después de la que
+     * sonaba y salta a ella, también en aleatorio). Si mandas otro aparato, suena allí.
+     */
+    fun ahora(c: Cancion) {
+        val enlace = com.nocheconfy.apolus.enlace.Enlace
+        if (enlace.controlando.value != null) { enlace.mandar("ahora") { put("c", enlace.ident(c)) }; return }
+        com.nocheconfy.apolus.datos.EnRed.recordar(listOf(c))
+        val k = controlador ?: return
+        if (k.mediaItemCount == 0) return tocar(listOf(c))
+        val i = k.currentMediaItemIndex + 1
+        k.addMediaItem(i, c.item())
+        k.seekToDefaultPosition(i)
+        k.play()
     }
 
     /** Añade [c] justo después de la que suena. */
