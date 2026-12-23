@@ -46,6 +46,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -222,6 +223,13 @@ private fun AppDentro(nav: Navegacion) {
         }
     }
 
+    // el tema de temporada de esta vez (en Navidad, uno de los cinco al azar)
+    LaunchedEffect(Unit) {
+        Temporada.elegir()
+        // la primera vez: tu cuenta, tus artistas y el recorrido
+        Bienvenida.alAbrir()
+    }
+
     // las listas traídas de Spotify antes de la 0.17 aún no tienen su carátula: se le pone (una vez, en cuanto se leen)
     val ctxApp = com.nocheconfy.apolus.plataforma.LocalContexto.current
     LaunchedEffect(Unit) {
@@ -240,8 +248,12 @@ private fun AppDentro(nav: Navegacion) {
         }
     }
 
-    Atras(enabled = nav.reproductor || nav.pila.isNotEmpty() || nav.seccion != Seccion.Inicio) {
+    Atras(enabled = OdiseaVista.abierta || Bienvenida.paso != null || Recorrido.activo || nav.reproductor || nav.pila.isNotEmpty() || nav.seccion != Seccion.Inicio) {
         when {
+            // en la Odisea, se cierra; en la bienvenida, un paso atrás; en el recorrido, se acaba
+            OdiseaVista.abierta -> OdiseaVista.cerrar()
+            Bienvenida.paso != null -> Bienvenida.atras()
+            Recorrido.activo -> cerrarRecorrido(nav)
             // en los paneles, atrás sube de uno en uno: de la cola a la letra, y de la letra a la portada
             nav.reproductor && nav.paneles && nav.vista == Vista.Cola -> nav.vista = Vista.Letra
             nav.reproductor && nav.vista != Vista.Reproductor -> nav.vista = Vista.Reproductor
@@ -256,14 +268,25 @@ private fun AppDentro(nav: Navegacion) {
     val p = pantalla()
     if (if (Tactil.si) minOf(p.ancho, p.alto) >= 600 else p.ancho >= 900) {
         Box(Modifier.fillMaxSize()) {
+            FondoTemporada()
             Escritorio(nav, estado) { Contenido(nav, estado) }
+            CapaTemporada(estado.sonando)
             CapaEnlace(nav)
+            CapaMenuCancion(nav)
+            CapaBienvenida(nav)
+            CapaRecorrido(nav, estado)
+            CapaOdisea(nav)
         }
         return
     }
 
     Box(Modifier.fillMaxSize().background(A.Negro)) {
-        Box(Modifier.fillMaxSize().hazeSource(haze)) { Contenido(nav, estado) }
+        Box(Modifier.fillMaxSize().hazeSource(haze)) {
+            FondoTemporada()
+            Contenido(nav, estado)
+        }
+        // la nieve, las luces… por encima de todo menos del reproductor (no se lleva los toques)
+        CapaTemporada(estado.sonando)
 
         if (pantalla().ancho >= 600) {
             Column(Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -291,6 +314,13 @@ private fun AppDentro(nav: Navegacion) {
 
         // «Escuchar en» y los avisos de enlazar (tus aparatos)
         CapaEnlace(nav)
+        // el menú de una canción (botón derecho o mantener el dedo)
+        CapaMenuCancion(nav)
+        // la primera vez (y el recorrido), por encima de todo
+        CapaBienvenida(nav)
+        CapaRecorrido(nav, estado)
+        // tu Odisea (el resumen del año), por encima de todo
+        CapaOdisea(nav)
     }
 }
 
@@ -300,7 +330,7 @@ private fun MiniReproductor(estado: EstadoMusica, haze: HazeState, alAbrir: () -
     val pos by rememberPosicion(estado.sonando)
     val tinte by rememberTinte(c)
     Box(
-        Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(68.dp).pulsable(hundir = 0.98f, alTocar = alAbrir)
+        Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(68.dp).zona("mini").pulsable(hundir = 0.98f, alTocar = alAbrir)
             .clip(RoundedCornerShape(24.dp)).hazeEffect(haze, cristalBarra())
             .pointerInput(Unit) {
                 var total = 0f
@@ -353,7 +383,7 @@ private fun BarraSecciones(nav: Navegacion, haze: HazeState) {
             val activa = nav.seccion == s
             val peso by animateFloatAsState(if (activa) 1.8f else 1f, spring(dampingRatio = 0.8f, stiffness = 500f), label = "peso")
             Row(
-                Modifier.weight(peso).height(50.dp).clip(RoundedCornerShape(25.dp))
+                Modifier.weight(peso).height(50.dp).zona("nav-${s.nombre}").clip(RoundedCornerShape(25.dp))
                     .background(if (activa) A.Acento.copy(alpha = 0.95f) else Color.Transparent)
                     .clickable { if (activa) nav.pila.clear() else nav.ir(s) },
                 horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
@@ -423,7 +453,7 @@ private fun BarraTablet(nav: Navegacion, estado: EstadoMusica, haze: HazeState, 
         val c = estado.cancion
         if (c != null) {
             Row(
-                Modifier.width(250.dp).clip(RoundedCornerShape(27.dp)).clickable { nav.vista = Vista.Reproductor; nav.reproductor = true }.padding(6.dp),
+                Modifier.width(250.dp).zona("mini").clip(RoundedCornerShape(27.dp)).clickable { nav.vista = Vista.Reproductor; nav.reproductor = true }.padding(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Portada(c, Modifier.size(52.dp), lado = 128, forma = esquinas(12))
@@ -443,7 +473,7 @@ private fun BarraTablet(nav: Navegacion, estado: EstadoMusica, haze: HazeState, 
         for (sec in Seccion.entries) {
             val activa = nav.seccion == sec
             Box(
-                Modifier.padding(horizontal = 3.dp).size(width = 62.dp, height = 52.dp).clip(RoundedCornerShape(26.dp))
+                Modifier.padding(horizontal = 3.dp).size(width = 62.dp, height = 52.dp).zona("nav-${sec.nombre}").clip(RoundedCornerShape(26.dp))
                     .background(if (activa) Color.White.copy(alpha = 0.18f) else Color.Transparent)
                     .clickable { if (activa) nav.pila.clear() else nav.ir(sec) },
                 contentAlignment = Alignment.Center,
@@ -466,12 +496,15 @@ private fun BarraTablet(nav: Navegacion, estado: EstadoMusica, haze: HazeState, 
 @Composable
 fun Aviso(modifier: Modifier = Modifier) {
     val texto = Avisos.texto
+    // al irse, el aviso se desvanece con su texto (si no, quedaba un momento una pastilla blanca vacía)
+    val ultimo = remember { arrayOf("") }
+    if (texto != null) ultimo[0] = texto
     LaunchedEffect(Avisos.vez) {
         if (texto != null) { kotlinx.coroutines.delay(2200); Avisos.quitar() }
     }
     AnimatedVisibility(texto != null, modifier, enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut()) {
         Text(
-            texto ?: "", style = cuerpo(14, Color.Black, FontWeight.SemiBold), maxLines = 2,
+            ultimo[0], style = cuerpo(14, Color.Black, FontWeight.SemiBold), maxLines = 2,
             modifier = Modifier.padding(horizontal = 24.dp).clip(RoundedCornerShape(20.dp)).background(Color.White)
                 .padding(horizontal = 16.dp, vertical = 10.dp),
         )

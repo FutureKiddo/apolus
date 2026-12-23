@@ -107,6 +107,8 @@ fun InicioPantalla(nav: Navegacion, estado: EstadoMusica) {
     Column(Modifier.fillMaxSize().verticalScroll(bajada).padding(bottom = RellenoAbajo)) {
         Oraculo(nav, canciones, muestra, estado, bajada)
         if (estado.cancion != null) AhoraSuena(nav, estado)
+        // del 1 de diciembre al 6 de enero: tu Odisea
+        TarjetaAbrirOdisea(Modifier.padding(start = 16.dp, end = 16.dp, top = 22.dp).entrada())
         FilaMezclas(nav)
         key("amigos") { FilaAmigosInicio(nav) }
         if (canciones.isEmpty()) Vacio("Aún no hay música en tu ${Dispositivo.nombre}")
@@ -130,7 +132,7 @@ fun InicioPantalla(nav: Navegacion, estado: EstadoMusica) {
 }
 
 /** Buenos días, buenas tardes o buenas noches, según la hora (como el saludo de Elysium). */
-fun saludo(): String = when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+fun saludo(): String = Temporada.saludo() ?: when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
     in 6..13 -> "Buenos días"
     in 14..20 -> "Buenas tardes"
     else -> "Buenas noches"
@@ -154,8 +156,11 @@ private fun Oraculo(nav: Navegacion, canciones: List<Cancion>, muestra: List<Can
     BoxWithConstraints(Modifier.fillMaxWidth().height(if (escritorio) 430.dp else 470.dp).clipToBounds()) {
         // las portadas flotantes se colocan según el ancho (en la tablet y el PC quedan a la derecha, no en medio)
         val ancho = maxWidth
-        Aura(tinte, Modifier.fillMaxSize().graphicsLayer { translationY = bajado() * 0.45f }, fuerza = 1.15f)
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x40000000), Color(0x00000000), fondo.copy(alpha = 0.5f), fondo))))
+        // con un tema de temporada, su cielo (detrás de todo) hace de fondo de la cabecera
+        if (Temporada.tema == null) {
+            Aura(tinte, Modifier.fillMaxSize().graphicsLayer { translationY = bajado() * 0.45f }, fuerza = 1.15f)
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x40000000), Color(0x00000000), fondo.copy(alpha = 0.5f), fondo))))
+        } else AdornoTemporada(estado.sonando, Modifier.fillMaxSize().graphicsLayer { translationY = bajado() * 0.3f })
 
         Row(
             Modifier.statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp).fillMaxWidth().entrada(8.dp),
@@ -164,7 +169,8 @@ private fun Oraculo(nav: Navegacion, canciones: List<Cancion>, muestra: List<Can
             Box(Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(Color.Black), contentAlignment = Alignment.Center) {
                 IconoApolus(com.nocheconfy.apolus.datos.Op.icono.v, Modifier.size(54.dp))
             }
-            Text(saludo(), style = titulo(30), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp).weight(1f))
+            val hola = saludo()
+            Text(hola, style = titulo(if (hola.length > 15) 26 else 30), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp).weight(1f))
             BotonTu(nav)
         }
 
@@ -192,11 +198,21 @@ private fun Oraculo(nav: Navegacion, canciones: List<Cancion>, muestra: List<Can
             Modifier.align(Alignment.BottomStart).padding(start = 20.dp, end = 20.dp, bottom = 20.dp)
                 .graphicsLayer { alpha = (1f - bajado() / (size.height * 2.2f + 1f)).coerceIn(0f, 1f) },
         ) {
-            Text("Aleatorio de toda tu música", style = cuerpo(13, Color(0xFFE2E2E6)), modifier = Modifier.entrada(10.dp))
+            val deFuera = com.nocheconfy.apolus.datos.Oraculo.conDeFuera
+            Text(if (deFuera) "Tu música y más, al azar" else "Aleatorio de toda tu música",
+                style = cuerpo(13, Color(0xFFE2E2E6)), modifier = Modifier.entrada(10.dp))
             Text("Oráculo", style = titulo(if (escritorio) 60 else 46), modifier = Modifier.entrada(18.dp))
-            Row(Modifier.padding(top = 14.dp).entrada(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                BotonPastilla("Girar", Ic.Dado) { Mando.tocar(canciones, aleatorio = true, nombre = "Oráculo") }
-                BotonPastilla("Tu 2026", blanco = false) { nav.ir(Seccion.Tu) }
+            Row(Modifier.padding(top = 14.dp).entrada(10.dp).zona("oraculo"), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                val ctx = com.nocheconfy.apolus.plataforma.LocalContexto.current
+                BotonPastilla("Girar", Ic.Dado) {
+                    // con internet, mezclada con canciones de fuera según tus gustos (ver Oraculo); ya va barajada
+                    if (deFuera) Mando.tocar(com.nocheconfy.apolus.datos.Oraculo.cola(ctx), 0, nombre = "Oráculo")
+                    else Mando.tocar(canciones, aleatorio = true, nombre = "Oráculo")
+                }
+                // «Tu 2026»: en su época, tu Odisea; el resto del año, tu año en «Tú»
+                BotonPastilla("Tu ${com.nocheconfy.apolus.datos.Odisea.anio()}", blanco = false) {
+                    if (com.nocheconfy.apolus.datos.Odisea.abierta()) OdiseaVista.abrir() else nav.ir(Seccion.Tu)
+                }
             }
         }
     }
@@ -235,7 +251,7 @@ private fun AhoraSuena(nav: Navegacion, estado: EstadoMusica) {
                     Text(
                         (if (estado.sonando) "Sonando ahora" else "En pausa") +
                             (if (en != null) " · en «${en.substringAfter('«').substringBeforeLast('»')}»"
-                            else if (escritorio && estado.desde.isNotBlank()) " · desde «${estado.desde}»" else ""),
+                            else if (escritorio && estado.desde.isNotBlank()) " · desde ${entreComillas(estado.desde)}" else ""),
                         style = cuerpo(12, Color.White.copy(alpha = 0.78f), FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -305,7 +321,7 @@ private fun Carrusel(kicker: String, nombre: String, lista: List<Cancion>, nav: 
 fun TarjetaCancion(c: Cancion, esta: Boolean, sonando: Boolean, alTocar: () -> Unit) {
     val toque = remember { MutableInteractionSource() }
     val encima by toque.collectIsHoveredAsState()
-    Column(Modifier.width(148.dp).entrada().pulsable(hundir = 0.96f, crecer = 1.025f, toque = toque, alTocar = alTocar)) {
+    Column(Modifier.width(148.dp).entrada().menuCancion(c).pulsable(hundir = 0.96f, crecer = 1.025f, toque = toque, alTocar = alTocar)) {
         Box {
             Portada(c, Modifier.size(148.dp), lado = 256, forma = esquinas(20))
             androidx.compose.animation.AnimatedVisibility(

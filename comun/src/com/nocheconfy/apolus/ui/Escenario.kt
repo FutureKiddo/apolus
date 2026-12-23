@@ -181,13 +181,16 @@ fun Escenario(s: Sonando) {
                 }
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                AnimatedContent(
-                    vista == Vista.Reproductor,
-                    transitionSpec = { fadeIn(tween(280)) togetherWith fadeOut(tween(180)) },
-                    label = "escenario",
-                ) { caratula ->
-                    if (caratula) Caratula(s, pos)
-                    else Hoja(s, pos, enLetra, l, sincronizando, escondidoAlTocar, paleta) { sincronizando = it }
+                // en la tablet a pantalla completa: deslizar a los lados cambia de canción y dos toques la paran o siguen
+                GestosCompleta(completa && Tactil.si, s) {
+                    AnimatedContent(
+                        vista == Vista.Reproductor,
+                        transitionSpec = { fadeIn(tween(280)) togetherWith fadeOut(tween(180)) },
+                        label = "escenario",
+                    ) { caratula ->
+                        if (caratula) Caratula(s, pos)
+                        else Hoja(s, pos, enLetra, l, sincronizando, escondidoAlTocar, paleta) { sincronizando = it }
+                    }
                 }
             }
             Box(Modifier.fillMaxWidth().height(if (Tactil.si) 140.dp else 128.dp)) {
@@ -299,6 +302,11 @@ private fun Caratula(s: Sonando, pos: State<Long>) {
         // el título crece con la carátula (en un monitor grande, todo más grande)
         val grande = (lado.value / 11.5f).coerceIn(34f, 64f)
         val hueco = if (maxWidth > 1300.dp) 72.dp else 52.dp
+        // el texto va siempre del mismo ancho y la línea de la letra tiene su sitio guardado (3 renglones): así nada se
+        // mueve cuando la línea que suena es más larga o más corta (antes todo el bloque se recentraba con cada línea)
+        val ancho = (maxWidth - lado - hueco).coerceIn(0.dp, 660.dp)
+        val tamLinea = (grande * 0.56f).toInt().coerceIn(22, 36)
+        val altoLinea = with(androidx.compose.ui.platform.LocalDensity.current) { (tamLinea * 1.1f * 3).sp.toDp() } + 8.dp
         Row(verticalAlignment = Alignment.CenterVertically) {
             Portada(
                 c, Modifier.size(lado).graphicsLayer { scaleX = escala; scaleY = escala }
@@ -306,7 +314,7 @@ private fun Caratula(s: Sonando, pos: State<Long>) {
                 lado = 1000, forma = forma,
             )
             Spacer(Modifier.width(hueco))
-            Column(Modifier.widthIn(max = 660.dp)) {
+            Column(Modifier.width(ancho)) {
                 if (c.album.isNotBlank() && !c.album.equals(c.titulo, ignoreCase = true)) {
                     Text(c.album.uppercase(), style = cuerpo(13, A.Tenue, FontWeight.SemiBold).copy(letterSpacing = 1.4.sp),
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 10.dp))
@@ -323,8 +331,10 @@ private fun Caratula(s: Sonando, pos: State<Long>) {
                 Spacer(Modifier.height(34.dp))
                 if (l != null) {
                     // la línea que suena, grande; al tocarla, la letra entera
-                    Box(Modifier.clip(RoundedCornerShape(16.dp)).clickable { s.nav.vista = Vista.Letra }.padding(vertical = 4.dp)) {
-                        LineaQueSuena(l, pos, desfase, (grande * 0.56f).toInt().coerceIn(22, 36))
+                    Box(Modifier.height(altoLinea)) {
+                        Box(Modifier.clip(RoundedCornerShape(16.dp)).clickable { s.nav.vista = Vista.Letra }.padding(vertical = 4.dp)) {
+                            LineaQueSuena(l, pos, desfase, tamLinea)
+                        }
                     }
                 } else {
                     Row(

@@ -3,12 +3,16 @@
 //
 // Cómo: cd servidor/prueba_local && npm install && npm run prueba
 import { PGlite } from '@electric-sql/pglite';
+import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { readFileSync } from 'node:fs';
 
 const sql = readFileSync(process.argv[2], 'utf8');
-const db = new PGlite();
+// pgcrypto en el esquema «extensions», como en Supabase
+const db = new PGlite({ extensions: { pgcrypto } });
 
 await db.exec(`
+  create schema extensions;
+  create extension pgcrypto schema extensions;
   create role anon nologin;
   create role authenticated nologin;
   create schema auth;
@@ -43,6 +47,16 @@ const U = {
   j_portatil: 'a0000000-0000-0000-0000-000000000007',
   j_sinfoto: 'a0000000-0000-0000-0000-000000000008',
   j_confoto: 'a0000000-0000-0000-0000-000000000009',
+  // cuentas
+  k_movil: 'b0000000-0000-0000-0000-000000000001',
+  k_tablet: 'b0000000-0000-0000-0000-000000000002',
+  k_pc: 'b0000000-0000-0000-0000-000000000003',
+  k_amiga: 'b0000000-0000-0000-0000-000000000004',
+  k_otro: 'b0000000-0000-0000-0000-000000000005',
+  k_casa: 'b0000000-0000-0000-0000-000000000006',
+  k_nuevo: 'b0000000-0000-0000-0000-000000000007',
+  k_intruso: 'b0000000-0000-0000-0000-000000000008',
+  k_intruso2: 'b0000000-0000-0000-0000-000000000009',
 };
 for (const id of Object.values(U)) await db.query('insert into auth.users values ($1)', [id]);
 
@@ -124,7 +138,9 @@ await como('pc', `select public.apolus_sonando($1::jsonb)`, [JSON.stringify({ t:
 ok((await uno('amigo', `select public.apolus_amigos()`)).amigos[0].sonando.pausa === true, 'y la pausa del mismo aparato también');
 ok((await falla('movil', `select public.apolus_sonando($1::jsonb)`, [JSON.stringify({ t: 'x'.repeat(3000) })]))?.includes('buena forma'), 'algo demasiado grande no entra');
 await como('movil', `select public.apolus_resumen($1::jsonb)`, [JSON.stringify({ min: 1234, artistas: [{ n: 'Milo J', ms: 99 }] })]);
-ok((await uno('amigo', `select public.apolus_amigos()`)).amigos[0].resumen?.min === 1234, 'Hugo ve tu resumen');
+const suResumen = (await uno('amigo', `select public.apolus_amigos()`)).amigos[0].resumen;
+ok(suResumen?.artistas?.[0]?.n === 'Milo J', 'Hugo ve tu resumen');
+ok(suResumen.min === undefined && suResumen.artistas[0].ms === undefined, 'pero sin tus minutos (son solo tuyos)');
 
 console.log('Tu estante y el perfil de un amigo');
 const estante = {
@@ -138,7 +154,11 @@ await como('movil', `select public.apolus_estante($1::jsonb)`, [JSON.stringify(e
 let perfilYo = await uno('amigo', `select public.apolus_perfil($1)`, [yo.id]);
 ok(perfilYo?.nombre === 'Alex M' && perfilYo.estante?.listas?.[0]?.n === 'Gimnasio' && perfilYo.estante.discos[0].t === '111',
   'Hugo abre tu perfil: ve tus listas y tus discos');
-ok(perfilYo.resumen?.min === 1234 && perfilYo.sonando?.t === 'Niño' && perfilYo.estante_en > 0, 'y lo que suena y tu resumen');
+ok(perfilYo.resumen?.artistas?.length === 1 && perfilYo.sonando?.t === 'Niño' && perfilYo.estante_en > 0, 'y lo que suena y tu resumen');
+ok(perfilYo.estante.canciones[0].v === undefined && perfilYo.estante.discos[0].v === undefined && perfilYo.estante.discos[0].ms === undefined
+  && perfilYo.estante.artistas[0].ms === undefined, 'sin cuántas veces ni cuánto rato');
+ok(perfilYo.estante.listas[0].m === 42 && perfilYo.estante.listas[0].s.length === 2 && perfilYo.estante.discos[0].s[0].t === 'M.A.I'
+  && perfilYo.estante.coleccion.discos === 64, 'lo demás llega igual (lo que dura cada lista, sus canciones, tu colección)');
 ok(perfilYo.desde > 0 && perfilYo.desde <= perfilYo.ahora, 'y desde cuándo sois amigos');
 ok((await uno('amigo', `select public.apolus_perfil($1)`, [otra.id])) === null, 'el de Lucía no (no es su amiga)');
 const miPerfil = await uno('pc', `select public.apolus_perfil($1)`, [yo.id]);
@@ -187,6 +207,21 @@ ok((await uno('otra', `select public.apolus_foto($1)`, [nueva.id])) === null, 'L
 ok((await uno('movil', `select public.apolus_perfil($1)`, [nueva.id])) === null, 'el perfil de quien te pide amistad no se ve hasta aceptar');
 ok((await uno('nueva', `select public.apolus_perfil($1)`, [yo.id])) === null, 'ni ella ve el tuyo');
 ok((await uno('amigo', `select public.apolus_poner_foto('')`)).perfil.foto === null, 'quitar la foto (sin tener) no falla');
+console.log('Banners');
+ok((await falla('movil', `select public.apolus_poner_banner('hola')`))?.includes('buena forma'), 'un banner que no es JPEG no vale');
+ok((await falla('movil', `select public.apolus_poner_banner($1)`, [jpeg(410000)]))?.includes('buena forma'), 'ni uno demasiado grande');
+const conBanner = (await uno('movil', `select public.apolus_poner_banner($1)`, [jpeg(200000)])).perfil;
+ok(conBanner.banner > 0 && (await uno('pc', `select public.apolus_yo()`)).perfil.banner === conBanner.banner, 'pones un banner (grande): tu perfil lleva su versión, también en el PC');
+ok((await uno('amigo', `select public.apolus_amigos()`)).amigos.find((a) => a.id === yo.id)?.banner === conBanner.banner, 'Hugo ve que tienes banner');
+ok((await uno('amigo', `select public.apolus_perfil($1)`, [yo.id])).banner === conBanner.banner, 'también al abrir tu perfil');
+ok((await uno('amigo', `select public.apolus_banner($1)`, [yo.id]))?.datos === jpeg(200000), 'y lo descarga');
+ok((await uno('nueva', `select public.apolus_banner($1)`, [yo.id])) === null, 'quien te pide amistad no lo ve');
+ok((await uno('movil', `select public.apolus_banner($1)`, [nueva.id])) === null, 'ni tú el suyo (sin banner y sin ser amigos)');
+ok((await uno('otra', `select public.apolus_banner($1)`, [amigo.id])) === null, 'ni alguien que no es su amigo');
+ok((await falla('movil', `select * from public.apolus_banners`))?.includes('permission denied'), 'la tabla no se lee directamente');
+ok((await uno('movil', `select public.apolus_poner_banner(null)`)).perfil.banner === null
+  && (await uno('amigo', `select public.apolus_banner($1)`, [yo.id])) === null, 'lo quitas: vuelve tu color');
+await uno('movil', `select public.apolus_poner_banner($1)`, [jpeg(1200)]);
 const sinFoto = (await uno('movil', `select public.apolus_poner_foto(null)`)).perfil;
 ok(sinFoto.foto === null && (await uno('amigo', `select public.apolus_foto($1)`, [yo.id])) === null, 'quitas tu foto: Hugo ya no la tiene');
 await uno('movil', `select public.apolus_poner_foto($1)`, [jpeg(800)]);
@@ -294,10 +329,85 @@ ok((await uno('j_movil', `select public.apolus_amigos()`)).amigos.length === 2, 
 const S = (await uno('j_sinfoto', `select public.apolus_crear('Sin foto')`)).perfil;
 await uno('j_confoto', `select public.apolus_crear('Con foto')`);
 const vF = (await uno('j_confoto', `select public.apolus_poner_foto($1)`, [jpeg(400)])).perfil.foto;
+const vB = (await uno('j_confoto', `select public.apolus_poner_banner($1)`, [jpeg(800)])).perfil.banner;
 const cS = await uno('j_sinfoto', `select public.apolus_codigo_aparato()`);
 const conF = await uno('j_confoto', `select public.apolus_unir_aparato($1)`, [cS.codigo]);
 ok(conF.ok && conF.perfil.id === S.id && conF.perfil.nombre === 'Sin foto' && conF.perfil.foto === vF, 'si el otro no tiene foto, se queda la tuya');
 ok((await uno('j_sinfoto', `select public.apolus_foto($1)`, [S.id]))?.datos === jpeg(400), 'y se ve desde el otro aparato');
+ok((await uno('j_sinfoto', `select public.apolus_yo()`)).perfil.banner === vB
+  && (await uno('j_sinfoto', `select public.apolus_banner($1)`, [S.id]))?.datos === jpeg(800), 'su banner también pasa al perfil que se queda');
+
+console.log('Cuentas');
+{
+  const libre = await uno('k_movil', `select public.apolus_libre('  @Alex.M ')`);
+  ok(libre.ok && libre.libre, 'un usuario libre (con @, espacios y mayúsculas)');
+  ok(!(await uno('k_movil', `select public.apolus_libre('a')`)).ok, 'un usuario de 1 letra no vale');
+  ok(!(await uno('k_movil', `select public.apolus_libre('josé')`)).ok, 'ni con tildes');
+  ok((await falla('k_nuevo', `select public.apolus_crear_cuenta('nuevo', 'secreta123')`))?.includes('Pon un nombre'), 'sin perfil, la cuenta pide un nombre');
+  ok((await uno('k_nuevo', `select public.apolus_yo()`)).perfil === null, 'y no se queda nada a medias');
+
+  const P = (await uno('k_movil', `select public.apolus_crear('Alex', 'Android')`)).perfil;
+  ok((await falla('k_movil', `select public.apolus_crear_cuenta('alex.m', 'corta')`))?.includes('8 caracteres'), 'una contraseña corta no vale');
+  const conCuenta = (await uno('k_movil', `select public.apolus_crear_cuenta('Alex.M', 'secreta123')`)).perfil;
+  ok(conCuenta.id === P.id && conCuenta.usuario === 'alex.m', 'cuenta creada para tu perfil (en minúsculas)');
+  ok((await falla('k_movil', `select public.apolus_crear_cuenta('otra.cosa', 'secreta123')`))?.includes('ya tiene cuenta'), 'una sola cuenta por perfil');
+  ok((await falla('k_otro', `select public.apolus_crear_cuenta('ALEX.M', 'otraclave9', 'Otro')`))?.includes('ya lo tiene otra persona'), 'un usuario cogido no se repite');
+  ok((await uno('k_otro', `select public.apolus_yo()`)).perfil === null, 'y el que lo intenta no se queda con un perfil a medias');
+  ok(!(await uno('k_otro', `select public.apolus_libre('alex.m')`)).libre, 'ya no está libre');
+  const clave = await db.query(`select clave from public.apolus_cuentas where usuario = 'alex.m'`);
+  ok(clave.rows[0].clave.startsWith('$2a$') && !clave.rows[0].clave.includes('secreta123'), 'la contraseña se guarda como bcrypt');
+  ok((await falla('k_movil', `select * from public.apolus_cuentas`))?.includes('permission denied'), 'la tabla de cuentas no se lee');
+  ok((await falla('k_movil', `select public.apolus_mover_aparato($1, $2, '')`, [U.k_movil, P.id]))?.includes('permission denied'), 'mover un aparato no se llama desde fuera');
+
+  // la tablet tenía su propio perfil, con una amiga
+  const T = (await uno('k_tablet', `select public.apolus_crear('Alex tablet', 'Tablet')`)).perfil;
+  const Am = (await uno('k_amiga', `select public.apolus_crear('Sara')`)).perfil;
+  await uno('k_amiga', `select public.apolus_pedir($1)`, [T.codigo]);
+  await uno('k_tablet', `select public.apolus_responder($1, true)`, [Am.id]);
+  const mala = await uno('k_tablet', `select public.apolus_entrar('alex.m', 'mala12345', 'Tablet')`);
+  ok(!mala.ok && mala.error.includes('no son correctos'), 'con la contraseña mala no entra');
+  ok((await uno('k_tablet', `select public.apolus_yo()`)).perfil.id === T.id, 'y sigue en su perfil');
+  const dentro = await uno('k_tablet', `select public.apolus_entrar(' @ALEX.M', 'secreta123', 'Tablet')`);
+  ok(dentro.ok && dentro.perfil.id === P.id && dentro.aparatos === 2 && dentro.perfil.usuario === 'alex.m', 'la tablet entra en tu perfil con usuario y contraseña');
+  ok((await uno('k_movil', `select public.apolus_amigos()`)).amigos.some((a) => a.id === Am.id), 'su amiga pasa a tu perfil');
+  ok((await db.query(`select 1 from public.apolus_perfiles where id = $1`, [T.id])).rows.length === 0, 'y el perfil de la tablet se junta y se borra');
+  const pc = await uno('k_pc', `select public.apolus_entrar('alex.m', 'secreta123', 'PC')`);
+  ok(pc.ok && pc.perfil.id === P.id && pc.aparatos === 3, 'el PC, sin perfil, entra también');
+
+  // cambiar la contraseña
+  ok(!(await uno('k_pc', `select public.apolus_cambiar_clave('mala12345', 'nuevaclave1')`)).ok, 'cambiarla pide la de ahora');
+  ok(!(await uno('k_pc', `select public.apolus_cambiar_clave('secreta123', 'corta')`)).ok, 'y una nueva de 8 o más');
+  ok((await uno('k_pc', `select public.apolus_cambiar_clave('secreta123', 'nuevaclave1')`)).ok, 'contraseña cambiada');
+  ok(!(await uno('k_otro', `select public.apolus_entrar('alex.m', 'secreta123')`)).ok, 'la vieja ya no vale');
+
+  // un perfil con cuenta no se junta ni se borra solo
+  const C = (await uno('k_casa', `select public.apolus_crear_cuenta('casa_2', 'clavecasa1', 'Casa', 'PC')`)).perfil;
+  const casaFuera = await uno('k_casa', `select public.apolus_entrar('alex.m', 'nuevaclave1', 'PC')`);
+  ok(casaFuera.ok && casaFuera.perfil.id === P.id, 'un aparato con cuenta entra en otra');
+  ok((await db.query(`select 1 from public.apolus_perfiles where id = $1`, [C.id])).rows.length === 1, 'y su perfil con cuenta se queda (te espera)');
+  const vuelta = await uno('k_otro', `select public.apolus_entrar('casa_2', 'clavecasa1', 'Otro')`);
+  ok(vuelta.ok && vuelta.perfil.id === C.id && vuelta.aparatos === 1, 'y se puede volver a entrar en él');
+
+  // cerrar sesión en todos: el perfil con cuenta sigue ahí
+  for (const q of ['k_movil', 'k_tablet', 'k_pc', 'k_casa']) await como(q, `select public.apolus_salir(false)`);
+  ok((await db.query(`select 1 from public.apolus_perfiles where id = $1`, [P.id])).rows.length === 1, 'sin aparatos, tu perfil con cuenta no se borra');
+  const otraVez = await uno('k_movil', `select public.apolus_entrar('alex.m', 'nuevaclave1', 'Android')`);
+  ok(otraVez.ok && otraVez.perfil.id === P.id && otraVez.aparatos === 1, 'al volver a entrar está todo');
+  ok((await uno('k_movil', `select public.apolus_amigos()`)).amigos.some((a) => a.id === Am.id), 'con tus amigos');
+
+  // probar contraseñas a lo loco: 8 fallos en 15 minutos bloquean ese usuario, aunque se cambie de aparato
+  for (let i = 0; i < 5; i++) await uno('k_intruso', `select public.apolus_entrar('alex.m', $1)`, ['prueba' + i + 'xx']);
+  for (let i = 0; i < 3; i++) await uno('k_intruso2', `select public.apolus_entrar('alex.m', $1)`, ['otra' + i + 'xxxx']);
+  const bloqueado = await uno('k_nuevo', `select public.apolus_entrar('alex.m', 'nuevaclave1')`);
+  ok(!bloqueado.ok && bloqueado.error.includes('Demasiados'), 'tras 8 fallos, ese usuario espera (aunque la contraseña sea buena)');
+  ok((await uno('k_nuevo', `select public.apolus_yo()`)).perfil === null, 'y no entra');
+  await db.query(`delete from public.apolus_fallos_cuenta`);
+  await db.query(`delete from public.apolus_fallos`);
+
+  // borrar el perfil entero se lleva la cuenta
+  await como('k_otro', `select public.apolus_salir(true)`);
+  ok((await uno('k_nuevo', `select public.apolus_libre('casa_2')`)).libre, 'borrar el perfil entero libera su usuario');
+}
 
 console.log(`\n${bien} bien, ${fallos} mal`);
 process.exit(fallos ? 1 : 0);

@@ -74,6 +74,35 @@ object Escuchas {
         } catch (e: Exception) {
             // un archivo roto no tumba la app: se empieza de cero
         }
+        // la foto de cómo empezó el año, para la Odisea (la primera vez de cada año)
+        runCatching { Odisea.alCargar(File(ctx.filesDir, "odisea")) }
+    }
+
+    /** Lo escuchado en Apolus de una canción (sumando tus aparatos), para la Odisea. */
+    data class Suma(val titulo: String, val artista: String, val red: String?, val portada: String?, val duracion: Long,
+                    val veces: Int, val ms: Long)
+
+    /**
+     * Lo escuchado en Apolus, por canción (Biblioteca.mismaCancion): lo de este aparato y lo de tus otros aparatos
+     * enlazados, sin lo traído de Spotify. Con lo que trae cada una (título, artista, vídeo, portada), aunque aquí no la
+     * tengas.
+     */
+    @Synchronized
+    fun deApolus(): Map<String, Suma> {
+        val m = HashMap<String, Suma>()
+        fun sumar(e: Entrada, id: Long?) {
+            val c = id?.let { Biblioteca.cancion(it) }
+            val t = e.t.ifBlank { c?.titulo.orEmpty() }
+            val a = e.a.ifBlank { c?.artista.orEmpty() }
+            if (t.isBlank() || (e.n <= 0 && e.ms <= 0)) return
+            val k = Biblioteca.mismaCancion(t, a)
+            val x = m[k]
+            m[k] = if (x == null) Suma(t, a, e.r ?: c?.red, e.p, e.d, e.n, e.ms)
+            else x.copy(red = x.red ?: e.r, portada = x.portada ?: e.p, duracion = maxOf(x.duracion, e.d), veces = x.veces + e.n, ms = x.ms + e.ms)
+        }
+        for ((id, e) in mias) sumar(e, id)
+        for ((quien, a) in ajenas) if (quien != SPOTIFY) for (e in a.canciones.values) sumar(e, null)
+        return m
     }
 
     private fun entrada(o: JSONObject, def: Entrada? = null) = Entrada(
@@ -154,6 +183,7 @@ object Escuchas {
     @Synchronized
     fun borrar() {
         Diario.borrar()
+        Odisea.alBorrar()
         mias.clear(); ajenas.clear()
         cambioAjenas++
         miTotal = 0

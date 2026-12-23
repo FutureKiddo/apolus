@@ -121,7 +121,7 @@ fun BibliotecaPantalla(nav: Navegacion, estado: EstadoMusica) {
                         if (!buscando) filtro = ""
                     }
                     // traer una lista de otra app (Spotify, YouTube Music, Amazon Music…): el «+» de siempre
-                    BotonIcono(Ic.Anadir, "Traer una lista", tam = 44.dp, iconoTam = 25.dp, fondo = Color.Transparent) { nav.abrir(Pagina.Importar) }
+                    BotonIcono(Ic.Anadir, "Traer una lista", Modifier.zona("traer"), tam = 44.dp, iconoTam = 25.dp, fondo = Color.Transparent) { nav.abrir(Pagina.Importar) }
                 }
                 if (buscando) Buscador(filtro, { filtro = it }, "Buscar en tu biblioteca", enfocar = filtro.isEmpty())
                 PastillasClase(Clase.entries.toList(), clase) { clase = it }
@@ -339,7 +339,9 @@ fun BuscarPantalla(nav: Navegacion, estado: EstadoMusica) {
                 // en el PC el buscador va en la barra de arriba (Ctrl + L)
                 if (!Busqueda.arriba) Buscador(
                     texto, { texto = it; if (it.isBlank()) buscado = "" },
-                    if (Red.disponible) "Canciones, artistas, álbumes…" else "Busca en tu ${Dispositivo.nombre}", enfocar = buscado.isBlank(),
+                    if (Red.disponible) "Canciones, artistas, álbumes…" else "Busca en tu ${Dispositivo.nombre}",
+                    // en el móvil y la tablet no se enfoca solo: el teclado sale cuando tocas el campo
+                    enfocar = !Tactil.si && buscado.isBlank(),
                     alBuscar = if (conInternet) ({ if (texto.isNotBlank()) buscar(texto) }) else null,
                 )
                 if (Red.disponible) Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -457,23 +459,26 @@ private fun FilaSugerencia(q: String, icono: androidx.compose.ui.graphics.vector
  */
 @Composable
 fun ListaPantalla(p: Pagina.Lista, nav: Navegacion, estado: EstadoMusica) {
-    val minutos = p.canciones.sumOf { it.duracion } / 60000
+    // una lista tuya se lee en vivo: lo que le añades o le quitas (con el menú de una canción) se ve al momento
+    val mezclas by com.nocheconfy.apolus.datos.Mezclas.mezclas.collectAsState()
+    val mezcla = p.mezcla?.let { id -> mezclas.firstOrNull { it.id == id } }
+    val canciones = mezcla?.canciones ?: p.canciones
+    val minutos = canciones.sumOf { it.duracion } / 60000
     val escritorio = LocalEscritorio.current
     val tabla = LocalFilaAncha.current
     val lado = if (escritorio) 18.dp else 10.dp
-    val unAlbum = remember(p.canciones) { p.canciones.map { it.albumId }.distinct().size == 1 }
+    val unAlbum = remember(canciones) { canciones.map { it.albumId }.distinct().size == 1 }
     val clase = remember(p) { claseDe(p) }
     val clave = remember(p) { claveDe(p) }
     // «Fecha añadida», si se sabe de la mayoría
-    val conFecha = remember(p.canciones, clase) {
-        clase == ClaseLista.Lista && p.canciones.isNotEmpty() && p.canciones.count { it.anadida > 0 } * 2 >= p.canciones.size
+    val conFecha = remember(canciones, clase) {
+        clase == ClaseLista.Lista && canciones.isNotEmpty() && canciones.count { it.anadida > 0 } * 2 >= canciones.size
     }
-    val mezcla = p.mezcla?.let { com.nocheconfy.apolus.datos.Mezclas.mezcla(it) }
-    val muestra = p.canciones.firstOrNull()
+    val muestra = canciones.firstOrNull()
     val tinte by rememberTinte(muestra, Color(0xFF4A4A52))
     var editando by remember { mutableStateOf(false) }
-    val alReproducir = { Mando.tocar(p.canciones, 0, nombre = p.titulo) }
-    val alMezclar = { Mando.tocar(p.canciones, aleatorio = true, nombre = p.titulo) }
+    val alReproducir = { Mando.tocar(canciones, 0, nombre = p.titulo) }
+    val alMezclar = { Mando.tocar(canciones, aleatorio = true, nombre = p.titulo) }
     // el icono de siempre (si no le has puesto otro)
     val porDefecto: @Composable (Modifier) -> Unit = { m ->
         val dibujo = dibujoApolus(clave)
@@ -486,12 +491,13 @@ fun ListaPantalla(p: Pagina.Lista, nav: Navegacion, estado: EstadoMusica) {
     val acento = if (clase != ClaseLista.Lista) luzDe(tinte) else LocalAcento.current
     androidx.compose.runtime.CompositionLocalProvider(
         LocalSinAlbum provides unAlbum, LocalConFecha provides conFecha, LocalAcento provides acento,
+        LocalListaDeCancion provides p.mezcla?.takeIf { mezcla?.tipo == "spotify" },
     ) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = RellenoAbajo)) {
         item(key = "cabecera") {
             if (clase == ClaseLista.Lista) Column {
                 CabeceraSobre(
-                    clave, p.kicker, p.titulo, "${cuantas(p.canciones.size)} · $minutos min", muestra, nav, ancha = escritorio,
+                    clave, p.kicker, p.titulo, "${cuantas(canciones.size)} · $minutos min", muestra, nav, ancha = escritorio,
                     icono = { m -> IconoLista(clave, m, esquinas(12), porDefecto) },
                     alEditar = if (clave != null) ({ editando = true }) else null,
                 )
@@ -508,7 +514,7 @@ fun ListaPantalla(p: Pagina.Lista, nav: Navegacion, estado: EstadoMusica) {
                     val nombre = muestra.artistaPrincipal
                     abrirArtista(nav, nombre, Biblioteca.canciones.value.filter { it.artistaPrincipal == nombre })
                 })
-                val cuenta = "${cuantas(p.canciones.size)} · $minutos min"
+                val cuenta = "${cuantas(canciones.size)} · $minutos min"
                 if (escritorio) CabeceraLista(
                     if (artista) "Artista" else p.kicker, p.titulo, (if (artista) "Artista" else "Álbum") + " · $cuenta", muestra, nav, imagen,
                     alReproducir, alMezclar, extra = { if (artista) BotonGustaArtista(p.titulo, tam = 44.dp) }, tinte = tinte, alKicker = alArtista,
@@ -522,16 +528,16 @@ fun ListaPantalla(p: Pagina.Lista, nav: Navegacion, estado: EstadoMusica) {
             }
         }
         if (escritorio && tabla) item(key = "columnas") { EncabezadoTabla(Modifier.padding(horizontal = lado)) }
-        itemsIndexed(p.canciones, key = { _, c -> c.id }) { i, c ->
+        itemsIndexed(canciones, key = { _, c -> c.id }) { i, c ->
             FilaCancion(c, estado.cancion?.id == c.id, Modifier.padding(horizontal = lado),
-                numero = if (escritorio || clase == ClaseLista.Album) i + 1 else null) { Mando.tocar(p.canciones, i, nombre = p.titulo) }
+                numero = if (escritorio || clase == ClaseLista.Album) i + 1 else null) { Mando.tocar(canciones, i, nombre = p.titulo) }
         }
         item(key = "coda") {
             Row(
                 Modifier.padding(horizontal = lado + 10.dp, vertical = 24.dp).fillMaxWidth().height(44.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(cuantas(p.canciones.size).uppercase(), style = cuerpo(12, A.Tenue))
+                Text(cuantas(canciones.size).uppercase(), style = cuerpo(12, A.Tenue))
                 Text("CODA", style = cuerpo(12, A.Suave, FontWeight.Bold), modifier = Modifier.weight(1f).padding(horizontal = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center, letterSpacing = 6.sp)
                 Text("$minutos MIN", style = cuerpo(12, A.Tenue))
             }

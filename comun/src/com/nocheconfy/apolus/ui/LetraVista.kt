@@ -344,7 +344,7 @@ internal fun ListaCola(s: Sonando) {
         contentPadding = PaddingValues(start = 10.dp, end = 10.dp, bottom = 200.dp),
     ) {
         item { Text("Sonando ahora", style = titulo(22), modifier = Modifier.padding(start = 14.dp, top = 10.dp, bottom = 10.dp)) }
-        item { FilaCola(s.c, sonando = true, sonandoAhora = s.estado.sonando) }
+        item { FilaCola(s.c, sonando = true, sonandoAhora = s.estado.sonando, modifier = Modifier.menuCancion(s.c)) }
         item {
             Column(Modifier.padding(start = 14.dp, top = 22.dp, bottom = 8.dp)) {
                 Text("A continuación", style = titulo(22))
@@ -364,7 +364,7 @@ internal fun ListaCola(s: Sonando) {
             val corrido by animateFloatAsState(hueco, spring(dampingRatio = 0.8f, stiffness = 500f), label = "hueco")
             FilaCola(
                 c, sonando = false, sonandoAhora = false,
-                modifier = Modifier.zIndex(if (esta) 1f else 0f).graphicsLayer {
+                modifier = Modifier.menuCancion(c, enCola = indice).zIndex(if (esta) 1f else 0f).graphicsLayer {
                     translationY = if (esta) desplaz else corrido
                     if (esta) { scaleX = 1.03f; scaleY = 1.03f }
                 }.then(if (esta) Modifier.clip(RoundedCornerShape(18.dp)).background(Color(0xFF2A2A2E)) else Modifier),

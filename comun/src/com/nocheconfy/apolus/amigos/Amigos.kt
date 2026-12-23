@@ -3,14 +3,15 @@
 // - Lo que suena aquí se publica unos segundos después de cambiar (si pasas canciones deprisa, solo la última) y
 //   solo con «Compartir lo que escucho» encendido. Lo llama quien hace sonar la música: el servicio en el móvil, el
 //   mando en el PC (Amigos.alSonar / Amigos.seguir).
-// - Tu resumen (minutos, tus artistas, las que más pones, lo último) se publica como mucho cada 20 minutos.
+// - Tu resumen (tus artistas, las que más pones, lo último) se publica como mucho cada 20 minutos. Sin cifras (0.25):
+//   tus minutos y cuántas veces pones cada cosa no salen de tu aparato (el servidor también las quita).
 // - Tu estante (tus listas con sus canciones, los discos y artistas que más escuchas, lo que tienes) va aparte: es
 //   grande y solo lo piden tus amigos al abrir tu perfil. Se publica como mucho cada 20 minutos y solo si ha cambiado.
 //   El de un amigo (apolus_perfil) se guarda en amigos/perfil-<id>.json para enseñarlo al momento la próxima vez.
 // - Las canciones de tu móvil no tienen portada en internet: se busca la de la tienda de Apple (gratis, sin cuenta)
 //   para que tus amigos la vean, y se recuerda.
 // - Lo último que dijo el servidor se guarda (cajón «amigos») para enseñarlo al momento al abrir.
-// - Tu foto (opcional) y las de tus amigos: Fotos.kt.
+// - Tu foto y tu banner (opcionales) y los de tus amigos: Fotos.kt.
 // - Avisos: cuando alguien te pide amistad o acepta la tuya. Se mira cada pocos minutos mientras Apolus está abierto
 //   (o sonando, o en la bandeja del PC) y, en el móvil, también cada cuarto de hora con Apolus cerrado (RevisarAmigos).
 package com.nocheconfy.apolus.amigos
@@ -50,9 +51,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
-/** [foto]: la versión de tu foto (cuándo cambió), o null si no tienes. */
+/**
+ * [foto] y [banner]: la versión de tu foto y de tu banner (cuándo cambiaron), o null si no tienes; [usuario]: el de tu
+ * cuenta, o null si no tienes.
+ */
 data class Perfil(
     val id: String, val codigo: String, val nombre: String, val color: Int, val compartir: Boolean, val aparatos: Int, val foto: Long? = null,
+    val usuario: String? = null, val banner: Long? = null,
 )
 
 /**
@@ -73,13 +78,17 @@ data class Sonando(val pista: Pista, val inicio: Long, val pausa: Boolean, val e
     fun vivo(ahora: Long) = !pausa && inicio + pista.duracion + 120_000 > ahora
 }
 
+/**
+ * Lo que alguien comparte de lo que escucha: sus artistas, lo que más pone y lo último. Desde la 0.25 sin cifras (sus
+ * minutos, cuántas veces): son solo suyas. Las de antes, si llegan, son 0.
+ */
 data class ResumenAmigo(
     val minutos: Long, val distintas: Int, val artistas: List<Pair<String, Long>>, val canciones: List<Pista>, val recientes: List<Pista>,
 )
 
 data class Amigo(
     val id: String, val nombre: String, val color: Int, val compartir: Boolean, val visto: Long,
-    val sonando: Sonando?, val resumen: ResumenAmigo?, val foto: Long? = null,
+    val sonando: Sonando?, val resumen: ResumenAmigo?, val foto: Long? = null, val banner: Long? = null,
 )
 
 /** [foto]: solo la de quien te pide amistad (la de quien se la has pedido tú no se ve hasta que acepte). */
@@ -187,6 +196,7 @@ object Amigos {
         Nube.iniciar(ctx)
         Caratulas.iniciar(ctx)
         Fotos.iniciar(ctx)
+        Banners.iniciar(ctx)
         val k = Almacen.abrir(ctx, "amigos")
         cajon = k
         // lo de la última vez, al momento
@@ -218,7 +228,8 @@ object Amigos {
         val p = j.optJSONObject("perfil")
         _perfil.value = p?.let {
             Perfil(it.getString("id"), it.getString("codigo"), it.getString("nombre"), it.optInt("color"), it.optBoolean("compartir", true),
-                j.optInt("aparatos", 1), it.largoONulo("foto"))
+                j.optInt("aparatos", 1), it.largoONulo("foto"), it.optString("usuario").takeIf { u -> u.isNotBlank() && !it.isNull("usuario") },
+                it.largoONulo("banner"))
         }
     }
 
@@ -293,6 +304,23 @@ object Amigos {
         }
     }
 
+    /** Pone tu banner ([jpeg]: de [Banners.ANCHO]×[Banners.ALTO] px) o lo quita (null): vuelve tu color. */
+    suspend fun ponerBanner(jpeg: ByteArray?) {
+        val yo = _perfil.value ?: return
+        if (simulado) {
+            if (jpeg != null) Banners.simuladas[yo.id] = Banners.deBytes(jpeg) ?: return
+            else Banners.simuladas.remove(yo.id)
+            _perfil.value = yo.copy(banner = if (jpeg != null) System.currentTimeMillis() else null)
+            return
+        }
+        enRed {
+            val texto = Nube.rpc("apolus_poner_banner", JSONObject().put("datos", jpeg?.let { Banners.base64(it) } ?: JSONObject.NULL))
+            val v = JSONObject(texto).optJSONObject("perfil")?.largoONulo("banner")
+            if (jpeg != null && v != null) Banners.guardar(yo.id, v, jpeg) else Banners.olvidar(yo.id)
+            guardarYo(texto)
+        }
+    }
+
     /** Un código de 8 letras para usar este perfil en otro aparato tuyo: (código, cuándo caduca). */
     suspend fun codigoAparato(): Pair<String, Long> = enRed {
         val j = JSONObject(Nube.rpc("apolus_codigo_aparato"))
@@ -328,6 +356,64 @@ object Amigos {
         // tus listas de aquí, al estante del perfil (junto a las de tus otros aparatos), y tu resumen
         resumenSiToca(forzar = true)
         estanteSiToca(forzar = true)
+    }
+
+    // ------------------------------------------------------------ tu cuenta (usuario y contraseña)
+
+    /** Lo de la cuenta, sin apuntarlo como fallo general («Conectando…»): una contraseña mala no es estar sin conexión. */
+    private suspend fun <T> deCuenta(bloque: () -> T): T = withContext(Dispatchers.IO) {
+        try {
+            bloque()
+        } catch (e: FalloNube) {
+            throw e
+        } catch (e: Exception) {
+            throw FalloNube("Algo ha fallado")
+        }
+    }
+
+    /** Si [usuario] se puede coger: null si sí; si no, por qué. */
+    suspend fun usuarioLibre(usuario: String): String? = deCuenta {
+        val j = JSONObject(Nube.rpc("apolus_libre", JSONObject().put("usuario", usuario)))
+        when {
+            !j.optBoolean("ok") -> j.optString("error", "Ese usuario no vale")
+            !j.optBoolean("libre") -> "Ese usuario ya lo tiene otra persona"
+            else -> null
+        }
+    }
+
+    /** Crea tu cuenta para tu perfil (si este aparato aún no tiene, lo crea con [nombre]). */
+    suspend fun crearCuenta(usuario: String, clave: String, nombre: String?) {
+        val nuevo = _perfil.value == null
+        deCuenta {
+            guardarYo(Nube.rpc("apolus_crear_cuenta", JSONObject().put("usuario", usuario.trim()).put("clave", clave)
+                .put("nombre", nombre?.trim() ?: JSONObject.NULL).put("aparato", Dispositivo.nombre)))
+        }
+        if (nuevo) {
+            ultimoSonando?.let { (c, t, i) -> publicarSonando(c, t, i) }
+            resumenSiToca(forzar = true)
+            estanteSiToca(forzar = true)
+        }
+    }
+
+    /**
+     * Entra con tu usuario y tu contraseña: este aparato pasa a tu perfil. Si tenía el suyo (sin cuenta) y era su último
+     * aparato, el servidor lo junta con el tuyo (sus amigos pasan con él), como con el código de 8 letras.
+     */
+    suspend fun entrarCuenta(usuario: String, clave: String) {
+        deCuenta {
+            val j = JSONObject(Nube.rpc("apolus_entrar", JSONObject().put("usuario", usuario.trim()).put("clave", clave).put("aparato", Dispositivo.nombre)))
+            if (!j.optBoolean("ok")) throw FalloNube(j.optString("error", "No se ha podido"))
+            guardarYo(j.toString())
+        }
+        runCatching { refrescar() }
+        ultimoSonando?.let { (c, t, i) -> publicarSonando(c, t, i) }
+        resumenSiToca(forzar = true)
+        estanteSiToca(forzar = true)
+    }
+
+    suspend fun cambiarClave(actual: String, nueva: String) = deCuenta {
+        val j = JSONObject(Nube.rpc("apolus_cambiar_clave", JSONObject().put("actual", actual).put("nueva", nueva)))
+        if (!j.optBoolean("ok")) throw FalloNube(j.optString("error", "No se ha podido"))
     }
 
     /** Este aparato deja el perfil ([todo]: se borra el perfil entero, con tus amistades). */
@@ -493,6 +579,7 @@ object Amigos {
             )
         },
         foto = a.largoONulo("foto"),
+        banner = a.largoONulo("banner"),
     )
 
     private fun leerPerfil(j: JSONObject) = PerfilAmigo(
@@ -628,11 +715,10 @@ object Amigos {
         val portadas = HashMap<Long, String?>()
         withTimeoutOrNull(25_000) { for ((c, _) in top + recientes) if (c.id !in portadas) portadas[c.id] = Caratulas.buscar(c) }
         fun portada(c: Cancion) = portadas[c.id] ?: Caratulas.guardada(c)
+        // sin cifras: tus minutos y cuántas veces pones cada cosa son solo tuyos (el orden sí dice lo que más)
         return JSONObject()
-            .put("min", Escuchas.totalMs.value / 60_000)
-            .put("distintas", porCancion.size)
-            .put("artistas", JSONArray(artistas.map { JSONObject().put("n", it.key.take(80)).put("ms", it.value) }))
-            .put("canciones", JSONArray(top.map { (c, e) -> pistaJson(c, portada(c)).put("v", e.veces) }))
+            .put("artistas", JSONArray(artistas.map { JSONObject().put("n", it.key.take(80)) }))
+            .put("canciones", JSONArray(top.map { (c, _) -> pistaJson(c, portada(c)) }))
             .put("recientes", JSONArray(recientes.map { (c, e) -> pistaJson(c, portada(c)).put("u", e.ultima) }))
     }
 
@@ -739,16 +825,16 @@ object Amigos {
         }
         // lo que más pones
         val canciones = JSONArray()
-        for ((c, e) in porCancion.sortedByDescending { it.second.veces }.take(20)) canciones.put(pistaJson(c, portada(c)).put("v", e.veces))
+        for ((c, _) in porCancion.sortedByDescending { it.second.veces }.take(20)) canciones.put(pistaJson(c, portada(c)))
         // los discos que más escuchas, con las canciones que tienes de cada uno
         val albumes = Biblioteca.albumes(todas).associateBy { it.id }
         val porDisco = porCancion.filter { it.first.album.isNotBlank() }.groupBy { it.first.albumId }
             .map { (id, l) -> Triple(id, l.sumOf { it.second.ms }, l.sumOf { it.second.veces }) }
             .filter { it.second > 0 }.sortedByDescending { it.second }.take(12)
         val discos = JSONArray()
-        for ((id, ms, veces) in porDisco) {
+        for ((id, _, _) in porDisco) {
             val a = albumes[id] ?: continue
-            val d = JSONObject().put("t", a.titulo.take(120)).put("a", a.artista.take(120)).put("v", veces).put("ms", ms)
+            val d = JSONObject().put("t", a.titulo.take(120)).put("a", a.artista.take(120))
             portada(a.canciones.first())?.let { d.put("p", it) }
             d.put("s", JSONArray(a.canciones.take(40).map { c ->
                 JSONObject().put("t", c.titulo.take(120)).put("a", c.artista.take(120)).apply { c.red?.let { put("r", it) } }
@@ -758,7 +844,7 @@ object Amigos {
         // tus artistas, con la portada de la que más pones de cada uno
         val artistas = JSONArray()
         Escuchas.porArtista(porCancion).take(12)
-            .forEach { (n, ms, c) -> artistas.put(JSONObject().put("n", n.take(80)).put("ms", ms).apply { portada(c)?.let { put("p", it) } }) }
+            .forEach { (n, _, c) -> artistas.put(JSONObject().put("n", n.take(80)).apply { portada(c)?.let { put("p", it) } }) }
         // tus listas: tus «Me gusta» (Musas) y las que has guardado (mezclas y las traídas de Spotify)
         val musas = Favoritas.datos.value.mapNotNull { Biblioteca.cancion(it) }.sortedBy { it.titulo.lowercase() }
         val fuentes = buildList {
@@ -844,12 +930,16 @@ object Amigos {
         _perfiles.value = emptyMap()
     }
 
-    /** Amigos de mentira (para ver la pantalla sin servidor), con canciones de tu biblioteca. */
+    /**
+     * Amigos de mentira (para ver la pantalla sin servidor), con canciones de tu biblioteca. Sin cifras (horas, veces,
+     * cuántas distintas), como llegan de verdad: el servidor las quita.
+     */
     fun simular(nombre: String = "Alex", conPerfil: Boolean = true) {
         simulado = true
         iniciado = true
         entrado = true
         Fotos.simulando = true
+        Banners.simulando = true
         _sabido.value = true
         if (!conPerfil) { _perfil.value = null; return }
         _perfil.value = Perfil("yo", "7LDRR4", nombre, 210, true, 2, foto = 1)
@@ -859,10 +949,10 @@ object Amigos {
         } ?: Pista("Canción $i", "Artista", duracion = 200_000, veces = veces, cuando = cuando)
         val ahora = System.currentTimeMillis()
         fun resumen(desde: Int) = ResumenAmigo(
-            minutos = 4210L + desde * 37, distintas = 312 + desde,
-            artistas = (0 until 5).map { todas.getOrNull(desde + it * 3)?.artistaPrincipal.orEmpty().ifBlank { "Artista ${it + 1}" } to (900_000_000L - it * 140_000_000L) }
+            minutos = 0L, distintas = 0,
+            artistas = (0 until 5).map { todas.getOrNull(desde + it * 3)?.artistaPrincipal.orEmpty().ifBlank { "Artista ${it + 1}" } to 0L }
                 .distinctBy { it.first },
-            canciones = (0 until 5).map { pista(desde + 10 + it, veces = 48 - it * 7) },
+            canciones = (0 until 5).map { pista(desde + 10 + it) },
             recientes = (0 until 6).map { pista(desde + 20 + it, cuando = ahora - it * 11 * 60_000L) },
         )
         _lista.value = ListaAmigos(
@@ -887,11 +977,11 @@ object Amigos {
                 ListaAmigo(n, "s$desde-$i", if (icono == null) "De Spotify" else "Mezcla", icono, null, s.sumOf { it.duracion } / 60_000, s)
             }
             val discos = albumes.shuffled(java.util.Random(desde.toLong())).take(8).mapIndexed { i, a ->
-                DiscoAmigo(a.titulo, a.artista, a.canciones.first().portadaUrl, 90 - i * 9, 9_000_000L - i * 900_000L, a.canciones.map { pistaSimulada(it) })
+                DiscoAmigo(a.titulo, a.artista, a.canciones.first().portadaUrl, 0, 0L, a.canciones.map { pistaSimulada(it) })
             }
             val artistas = (0 until 12).mapNotNull { todas.getOrNull(desde + it * 3) }.distinctBy { it.artistaPrincipal }.take(8)
-                .mapIndexed { i, c -> ArtistaAmigo(c.artistaPrincipal, 900_000_000L - i * 95_000_000L, c.portadaUrl) }
-            return Estante(listas, (0 until 12).map { pista(desde + 10 + it, veces = 61 - it * 5) }, discos, artistas, Coleccion(812 + desde, 64, 120))
+                .map { c -> ArtistaAmigo(c.artistaPrincipal, 0L, c.portadaUrl) }
+            return Estante(listas, (0 until 12).map { pista(desde + 10 + it) }, discos, artistas, Coleccion(812 + desde, 64, 120))
         }
         _perfiles.value = _lista.value.amigos.mapIndexed { i, a ->
             a.id to PerfilAmigo(a, ahora - (40L + i * 30) * 86_400_000L, if (a.compartir) estante(i + 1) else null, ahora - 600_000)
