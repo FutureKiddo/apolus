@@ -177,7 +177,8 @@ fun FilaMezclas(nav: Navegacion) {
     val lista = rememberLazyListState()
     val ambito = rememberCoroutineScope()
     SeguirAlPrincipio(lista, vivas.map { it.id } + haciendo)
-    Column(Modifier.padding(top = 30.dp)) {
+    // en el recorrido se ilumina todo: el título y las tarjetas
+    Column(Modifier.padding(top = 30.dp).zona("mezclas")) {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp), verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f)) {
                 Text(if (vivas.isEmpty()) "Hechas para ti" else "Se renuevan ${cuandoSeRenueva()}", style = cuerpo(13, A.Rotulo, FontWeight.Medium), maxLines = 1)

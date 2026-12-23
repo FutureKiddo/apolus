@@ -166,7 +166,33 @@ object Biblioteca {
         mismas.getOrPut2("$titulo\u0000$artista") { normal(titulo.replace(ADORNO, "").ifBlank { titulo }) + "|" + normal(principal(artista)) }
 
     fun principal(artista: String): String =
-        principales.getOrPut2(artista) { artista.split(",", "&", " feat.", " ft.", " x ", " X ", ";", " y ").first().trim().ifBlank { artista } }
+        principales.getOrPut2(artista) {
+            val t = artista.trim()
+            ENTEROS.firstOrNull { n -> t.startsWith(n, ignoreCase = true) && sigueOtro(t.substring(n.length)) }?.let { t.take(it.length) }
+                ?: t.split(",", "&", " feat.", " ft.", " x ", " X ", ";", " y ").first().trim().ifBlank { artista }
+        }
+
+    /**
+     * Artistas con una coma, un «&» o una «y» en el nombre: no son dos artistas («Tyler, The Creator» no es «Tyler» con
+     * otro). Se miran al principio de lo que pone en el artista, y detrás tiene que acabar o venir otro artista.
+     */
+    private val ENTEROS = listOf(
+        "Tyler, The Creator", "Earth, Wind & Fire", "Crosby, Stills, Nash & Young", "Crosby, Stills & Nash", "Emerson, Lake & Palmer",
+        "Peter, Paul and Mary", "Blood, Sweat & Tears", "Simon & Garfunkel", "Daryl Hall & John Oates", "Hall & Oates", "Mumford & Sons",
+        "Chase & Status", "Sly & The Family Stone", "Belle & Sebastian", "Iron & Wine", "Above & Beyond", "Hootie & The Blowfish",
+        "Marina & The Diamonds", "Bob Marley & The Wailers", "Tom Petty & The Heartbreakers", "Echo & The Bunnymen",
+        "Siouxsie & The Banshees", "Kool & The Gang", "Sam & Dave", "Ike & Tina Turner", "Florence + The Machine",
+        "Wisin & Yandel", "Wisin y Yandel", "Zion & Lennox", "Zion y Lennox", "Jesse & Joy", "Chino & Nacho", "Alexis & Fido",
+        "Alexis y Fido", "Ángel & Khriz", "Ángel y Khriz", "Angel & Khriz", "Angel y Khriz", "Héctor & Tito", "Héctor y Tito",
+        "Jowell & Randy", "Jowell y Randy", "Andy & Lucas", "Andy y Lucas", "Baby Rasta & Gringo", "Baby Rasta y Gringo",
+        "R.K.M & Ken-Y", "Carlos y Alejandra",
+    ).sortedByDescending { it.length }
+
+    private fun sigueOtro(resto: String): Boolean {
+        val r = resto.trimStart()
+        return r.isEmpty() || r[0] in ",&;(" || resto.startsWith(" feat", true) || resto.startsWith(" ft", true) ||
+            resto.startsWith(" x ", true) || resto.startsWith(" y ") || resto.startsWith(" con ", true) || resto.startsWith(" with ", true)
+    }
 
     fun normal(s: String): String =
         normales.getOrPut2(s) { Normalizer.normalize(s.lowercase(), Normalizer.Form.NFD).replace(MARCAS, "").replace(RAROS, " ").replace(ESPACIOS, " ").trim() }

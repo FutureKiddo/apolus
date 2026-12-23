@@ -66,6 +66,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -539,6 +540,49 @@ internal fun ContenidoAnadir(p: com.nocheconfy.apolus.amigos.Perfil, alCerrar: (
     }
 }
 
+/** Cambiar la contraseña de tu cuenta: la de ahora y la nueva (dos veces). */
+@Composable
+private fun ContenidoCambiarClave(alCerrar: () -> Unit) {
+    val alcance = rememberCoroutineScope()
+    var actual by remember { mutableStateOf("") }
+    var nueva by remember { mutableStateOf("") }
+    var otra by remember { mutableStateOf("") }
+    var fallo by remember { mutableStateOf<String?>(null) }
+    var ocupado by remember { mutableStateOf(false) }
+    val puede = !ocupado && actual.isNotEmpty() && nueva.length >= 8 && nueva == otra
+    Column(Modifier.widthIn(max = 440.dp).fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color(0xFF1E1E21)).padding(22.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Cambiar la contraseña", style = titulo(22), modifier = Modifier.weight(1f))
+            BotonIcono(Ic.Cerrar, "Cerrar", tam = 38.dp, iconoTam = 15.dp, alTocar = alCerrar)
+        }
+        Spacer(Modifier.height(16.dp))
+        CampoCuenta(actual, { actual = it.take(72) }, "La de ahora", null, secreta = true)
+        Spacer(Modifier.height(12.dp))
+        CampoCuenta(nueva, { nueva = it.take(72) }, "La nueva", if (nueva.isNotEmpty() && nueva.length < 8) "Te faltan ${8 - nueva.length}" else "8 caracteres o más",
+            secreta = true, nota = if (nueva.isNotEmpty() && nueva.length < 8) A.Rosa else A.Tenue)
+        Spacer(Modifier.height(12.dp))
+        CampoCuenta(otra, { otra = it.take(72) }, "Repite la nueva", if (otra.isNotEmpty() && otra != nueva) "No es la misma" else null, secreta = true, nota = A.Rosa)
+        fallo?.let { Text(it, style = cuerpo(14, A.Rosa, FontWeight.SemiBold), modifier = Modifier.padding(top = 12.dp)) }
+        BotonPastilla(if (ocupado) "Cambiando…" else "Cambiarla", modifier = Modifier.padding(top = 20.dp).fillMaxWidth()
+            .graphicsLayer { alpha = if (puede || ocupado) 1f else 0.4f }) {
+            if (!puede) return@BotonPastilla
+            ocupado = true
+            fallo = null
+            alcance.launch {
+                try {
+                    Amigos.cambiarClave(actual, nueva)
+                    Avisos.decir("Contraseña cambiada")
+                    alCerrar()
+                } catch (e: FalloNube) {
+                    fallo = e.message
+                } finally {
+                    ocupado = false
+                }
+            }
+        }
+    }
+}
+
 /** Sin perfil (en «Tú»): elige tu nombre, o usa el de otro aparato tuyo. */
 @Composable
 private fun TarjetaBienvenida(alcance: CoroutineScope) {
@@ -570,7 +614,12 @@ private fun TarjetaBienvenida(alcance: CoroutineScope) {
         // si ya lo usas en otro aparato, el mismo perfil (y no uno nuevo para cada aparato)
         Text("¿Ya usas Apolus en tu móvil, tu tablet o tu PC?", style = cuerpo(14, A.Suave),
             modifier = Modifier.padding(start = 4.dp, top = 18.dp, bottom = 10.dp))
-        BotonPastilla("Ya tengo perfil en otro aparato", Ic.Aparatos, blanco = false, modifier = Modifier.fillMaxWidth()) { otro = true }
+        BotonPastilla("Entrar con mi cuenta", Ic.Persona, modifier = Modifier.fillMaxWidth()) {
+            Bienvenida.soloCuenta = true
+            Bienvenida.paso = Bienvenida.Paso.Entrar
+        }
+        Spacer(Modifier.height(10.dp))
+        BotonPastilla("Con un código de otro aparato", Ic.Aparatos, blanco = false, modifier = Modifier.fillMaxWidth()) { otro = true }
     }
     if (otro) Dialog(onDismissRequest = { otro = false }) { ContenidoUnirPerfil { otro = false } }
 }
@@ -749,7 +798,9 @@ fun EditarPerfilPantalla(nav: Navegacion) {
     var renombrar by remember { mutableStateOf(false) }
     var borrar by remember { mutableStateOf(false) }
     var salir by remember { mutableStateOf(false) }
+    var cambiarClave by remember { mutableStateOf(false) }
     val foto = rememberFotoPerfil()
+    val banner = rememberBannerPerfil()
     PaginaAjuste(nav, "Tu perfil") {
         val p = perfil
         if (p == null) {
@@ -757,19 +808,11 @@ fun EditarPerfilPantalla(nav: Navegacion) {
             return@PaginaAjuste
         }
         item {
-            Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Box(Modifier.pulsable(hundir = 0.95f) { foto() }) {
-                    Box(Modifier.size(118.dp).clip(CircleShape).background(colorVivo(p.color)), contentAlignment = Alignment.Center) {
-                        AvatarAmigo(p.nombre, p.color, 110.dp, id = p.id, foto = p.foto)
-                    }
-                    Box(
-                        Modifier.align(Alignment.BottomEnd).offset((-2).dp, (-2).dp).size(34.dp).clip(CircleShape).background(Color.White)
-                            .border(3.dp, LocalFondo.current, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) { Icon(Ic.Camara, "Cambiar tu foto", Modifier.size(16.dp), tint = Color.Black) }
-                }
-                Text(p.nombre, style = titulo(26), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 14.dp))
-                Text(if (p.aparatos > 1) "En ${p.aparatos} aparatos tuyos" else "En ${Dispositivo.este}", style = cuerpo(13, A.Tenue))
+            // la vista previa de arriba de tu perfil: toca el banner o tu foto para cambiarlos
+            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp)) {
+                VistaPreviaPerfil(p.nombre, p.color, p.id, p.foto, p.banner, alBanner = { banner() }, alFoto = { foto() })
+                Text(if (p.aparatos > 1) "En ${p.aparatos} aparatos tuyos" else "En ${Dispositivo.este}", style = cuerpo(13, A.Tenue),
+                    modifier = Modifier.padding(start = 96.dp, top = 2.dp))
             }
         }
         seccion("Cómo te ven")
@@ -777,9 +820,11 @@ fun EditarPerfilPantalla(nav: Navegacion) {
             Tarjeta {
                 FilaIr(Ic.Pincel, A.Violeta, "Tu nombre", valor = p.nombre) { renombrar = true }
                 FilaIr(Ic.Camara, A.Azul, if (p.foto != null) "Cambiar tu foto" else "Poner una foto", "La ven tus amigos y a quien le pidas amistad") { foto() }
+                FilaIr(Ic.Fondo, A.Naranja, if (p.banner != null) "Cambiar tu banner" else "Poner un banner",
+                    if (p.banner != null) "Otra foto, ajustarlo o quitarlo" else "Una foto ancha arriba de tu perfil") { banner() }
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp)) {
                     Text("Tu color", style = cuerpo(16, A.Texto, FontWeight.SemiBold))
-                    Text("El de tu banner y tus iniciales", style = cuerpo(13, A.Suave))
+                    Text(if (p.banner != null) "El de tus iniciales (y tu banner, si lo quitas)" else "El de tu banner y tus iniciales", style = cuerpo(13, A.Suave))
                     androidx.compose.foundation.layout.FlowRow(
                         Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -802,7 +847,8 @@ fun EditarPerfilPantalla(nav: Navegacion) {
         item {
             Tarjeta(Modifier.padding(top = 12.dp)) {
                 FilaSi(Ic.Amigos, A.Rosa, "Compartir lo que escucho",
-                    if (p.compartir) "Tus amigos ven lo que suena, tus listas y lo que más escuchas" else "Tus amigos solo ven tu nombre y tu foto",
+                    if (p.compartir) "Tus amigos ven lo que suena, tus listas y lo que más escuchas (tus horas y cuántas veces, no: son solo tuyas)"
+                    else "Tus amigos solo ven tu nombre, tu foto y tu banner",
                     p.compartir) { si -> alcance.launch { runCatching { Amigos.cambiarCompartir(si) }.onFailure { Avisos.decir(it.message ?: "No se ha podido") } } }
                 FilaIr(Ic.Ojo, A.Celeste, "Ver cómo te ven", "Tu perfil tal como les llega") { nav.abrir(Pagina.Amigo(p.id)) }
             }
@@ -827,13 +873,29 @@ fun EditarPerfilPantalla(nav: Navegacion) {
                 }
             }
         }
+        seccion("Tu cuenta")
+        item {
+            Tarjeta {
+                if (p.usuario != null) {
+                    FilaIr(Ic.Persona, A.Violeta, "@${p.usuario}", "Con tu usuario y tu contraseña entras en cualquier aparato", flecha = false) {}
+                    FilaIr(Ic.Escudo, A.Azul, "Cambiar la contraseña") { cambiarClave = true }
+                    FilaIr(Ic.Cerrar, A.Naranja, "Cerrar sesión en ${Dispositivo.este}", "Tu perfil te espera: vuelve cuando quieras con tu cuenta") { salir = true }
+                } else {
+                    FilaIr(Ic.Persona, A.Violeta, "Crear una cuenta", "Usuario y contraseña: el mismo perfil en todos tus aparatos, sin códigos") {
+                        Bienvenida.soloCuenta = true
+                        Bienvenida.paso = Bienvenida.Paso.Crear
+                    }
+                }
+            }
+        }
         seccion("Tus aparatos")
         item {
             Tarjeta {
-                FilaIr(Ic.Aparatos, A.Verde, "Usar en otro aparato", "Tu móvil, tu PC y tu tablet con el mismo perfil") { nuevoCodigo() }
+                FilaIr(Ic.Aparatos, A.Verde, "Usar en otro aparato", "Con un código de 8 letras, sin escribir tu contraseña") { nuevoCodigo() }
                 FilaIr(Ic.Cadena, A.Azul, "Unir a otro perfil tuyo", "Si otro aparato tiene su propio perfil, júntalos en uno") { unir = true }
-                if (p.aparatos > 1) FilaIr(Ic.Cerrar, A.Naranja, "Quitar ${Dispositivo.este}", "Tu perfil sigue en tus otros aparatos") { salir = true }
-                FilaIr(Ic.Papelera, A.Rosa, "Borrar tu perfil", "Desapareces de la lista de tus amigos", peligro = true) { borrar = true }
+                if (p.aparatos > 1 && p.usuario == null) FilaIr(Ic.Cerrar, A.Naranja, "Quitar ${Dispositivo.este}", "Tu perfil sigue en tus otros aparatos") { salir = true }
+                FilaIr(Ic.Papelera, A.Rosa, "Borrar tu perfil", if (p.usuario != null) "Y tu cuenta: desapareces de la lista de tus amigos" else "Desapareces de la lista de tus amigos",
+                    peligro = true) { borrar = true }
             }
         }
     }
@@ -857,8 +919,12 @@ fun EditarPerfilPantalla(nav: Navegacion) {
             }
         }
     }
+    if (cambiarClave) Dialog(onDismissRequest = { cambiarClave = false }) { ContenidoCambiarClave { cambiarClave = false } }
     if (salir) Confirmar(
-        "¿Quitar ${Dispositivo.este}?", "Tu perfil y tus amigos siguen en tus otros aparatos. Aquí ya no saldrán.", "Quitar",
+        if (p?.usuario != null) "¿Cerrar sesión en ${Dispositivo.este}?" else "¿Quitar ${Dispositivo.este}?",
+        if (p?.usuario != null) "Tu perfil, tus amigos y tu cuenta siguen ahí. Para volver, entra con @${p.usuario}."
+        else "Tu perfil y tus amigos siguen en tus otros aparatos. Aquí ya no saldrán.",
+        if (p?.usuario != null) "Cerrar sesión" else "Quitar",
         { salir = false },
     ) {
         salir = false
@@ -1001,6 +1067,246 @@ internal fun EncuadreFoto(img: ImageBitmap, alListo: () -> Unit, alCancelar: () 
                         } finally {
                             ocupado = false
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- tu banner
+
+/** Para las capturas: una foto que se abre en el encuadre del banner al entrar en «Tu perfil». */
+object BannerAlAbrir {
+    var img by mutableStateOf<ImageBitmap?>(null)
+}
+
+/** Cómo quedó encuadrado tu banner, para «Ajustar» luego: cuánto se acercó y el centro (en fracciones de la foto). */
+internal class EncuadreBanner(val zoom: Float, val cx: Float, val cy: Float)
+
+/**
+ * La foto entera de la que salió tu banner, guardada en este aparato (filesDir/banner-original) para poder volver a
+ * encuadrarla («Ajustar») sin perder lo que quedó fuera. Es de tu perfil [perfil]: con otro perfil no vale.
+ */
+private object BannerOriginal {
+    private fun dir(ctx: com.nocheconfy.apolus.plataforma.Contexto) = java.io.File(ctx.filesDir, "banner-original")
+
+    fun leer(ctx: com.nocheconfy.apolus.plataforma.Contexto, perfil: String): Pair<ImageBitmap, EncuadreBanner>? = runCatching {
+        val d = dir(ctx)
+        val j = org.json.JSONObject(java.io.File(d, "encuadre.json").readText())
+        if (j.optString("perfil") != perfil) return null
+        val img = Imagenes.enteraDeBytes(java.io.File(d, "original.jpg").readBytes(), 1600) ?: return null
+        img to EncuadreBanner(j.optDouble("z", 1.0).toFloat(), j.optDouble("x", 0.5).toFloat(), j.optDouble("y", 0.5).toFloat())
+    }.getOrNull()
+
+    fun guardar(ctx: com.nocheconfy.apolus.plataforma.Contexto, perfil: String, img: ImageBitmap, e: EncuadreBanner) {
+        runCatching {
+            val d = dir(ctx).apply { mkdirs() }
+            java.io.File(d, "original.jpg").writeBytes(Imagenes.jpeg(img, 1600, 88))
+            java.io.File(d, "encuadre.json").writeText(
+                org.json.JSONObject().put("perfil", perfil).put("z", e.zoom.toDouble()).put("x", e.cx.toDouble()).put("y", e.cy.toDouble()).toString()
+            )
+        }
+    }
+
+    fun borrar(ctx: com.nocheconfy.apolus.plataforma.Contexto) {
+        runCatching { dir(ctx).deleteRecursively() }
+    }
+}
+
+/**
+ * Tu banner: sin banner, abre el selector de fotos; con banner, enseña cómo queda y deja elegir otra foto, ajustar el
+ * encuadre o quitarlo (vuelve tu color). Devuelve cómo empezar.
+ */
+@Composable
+internal fun rememberBannerPerfil(): () -> Unit {
+    val perfil by Amigos.perfil.collectAsState()
+    val ctx = LocalContexto.current
+    var editando by remember { mutableStateOf<Pair<ImageBitmap, EncuadreBanner?>?>(null) }
+    var opciones by remember { mutableStateOf(false) }
+    var ocupado by remember { mutableStateOf(false) }
+    val alcance = rememberCoroutineScope()
+    val elegir = rememberElegirFoto { editando = it to null }
+    LaunchedEffect(Unit) { BannerAlAbrir.img?.let { editando = it to null; BannerAlAbrir.img = null } }
+    editando?.let { (img, e) ->
+        Dialog(onDismissRequest = { if (!ocupado) editando = null }) {
+            EncuadreBannerVista(img, e, alListo = { editando = null }, alCancelar = { editando = null }) { ocupado = it }
+        }
+    }
+    val p = perfil
+    if (opciones && p != null) {
+        Dialog(onDismissRequest = { opciones = false }) {
+            Column(Modifier.widthIn(max = 480.dp).fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color(0xFF1E1E21)).padding(22.dp)) {
+                VistaPreviaPerfil(p.nombre, p.color, p.id, p.foto, p.banner)
+                Text("Tu banner", style = titulo(22), modifier = Modifier.padding(top = 16.dp))
+                Text("Lo ven tus amigos arriba de tu perfil.", style = cuerpo(14, A.Suave), modifier = Modifier.padding(top = 4.dp, bottom = 18.dp))
+                androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BotonPastilla("Otra foto", Ic.Fondo) { opciones = false; elegir() }
+                    BotonPastilla("Ajustar", Ic.Ampliar, blanco = false) {
+                        opciones = false
+                        alcance.launch {
+                            val original = withContext(Dispatchers.IO) { BannerOriginal.leer(ctx, p.id) }
+                            val actual = original ?: p.banner?.let { v -> com.nocheconfy.apolus.amigos.Banners.cargar(p.id, v) }?.let { it to null }
+                            if (actual != null) editando = actual else Avisos.decir("No se ha podido abrir tu banner")
+                        }
+                    }
+                    BotonPastilla("Quitar", Ic.Papelera, blanco = false) {
+                        opciones = false
+                        alcance.launch {
+                            runCatching { Amigos.ponerBanner(null) }
+                                .onSuccess { withContext(Dispatchers.IO) { BannerOriginal.borrar(ctx) }; Avisos.decir("Banner quitado: vuelve tu color") }
+                                .onFailure { Avisos.decir(it.message ?: "No se ha podido") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    return { if (perfil?.banner != null) opciones = true else elegir() }
+}
+
+/**
+ * Cómo se ve tu perfil arriba (tu banner, tu foto montada y tu nombre), en pequeño. [foto]: el banner que se está
+ * encuadrando (si no, el que tienes). [alBanner] y [alFoto]: tocarlos (en «Tu perfil», para cambiarlos).
+ */
+@Composable
+internal fun VistaPreviaPerfil(
+    nombre: String, tono: Int, id: String?, fotoV: Long?, banner: Long?, modifier: Modifier = Modifier,
+    imagen: ImageBitmap? = null, alBanner: (() -> Unit)? = null, alFoto: (() -> Unit)? = null,
+) {
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().aspectRatio(2f).clip(RoundedCornerShape(20.dp))
+            .then(if (alBanner != null) Modifier.pulsable(hundir = 0.98f, alTocar = alBanner) else Modifier)) {
+            FondoPerfil(tono, id, banner, Modifier.fillMaxSize(), foto = imagen)
+            if (alBanner != null) Row(
+                Modifier.align(Alignment.TopEnd).padding(10.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f))
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Ic.Fondo, null, Modifier.size(15.dp), tint = Color.White)
+                Text(if (banner != null) "Cambiar banner" else "Poner banner", style = cuerpo(13, Color.White, FontWeight.SemiBold))
+            }
+        }
+        Row(Modifier.padding(start = 14.dp).subir(30.dp), verticalAlignment = Alignment.Bottom) {
+            Box(if (alFoto != null) Modifier.pulsable(hundir = 0.95f, alTocar = alFoto) else Modifier) {
+                Box(Modifier.size(70.dp).clip(CircleShape).background(Color(0xFF1E1E21)), contentAlignment = Alignment.Center) {
+                    AvatarAmigo(nombre, tono, 62.dp, id = id, foto = fotoV)
+                }
+                if (alFoto != null) Box(
+                    Modifier.align(Alignment.BottomEnd).size(26.dp).clip(CircleShape).background(Color.White).border(2.5.dp, Color(0xFF1E1E21), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Ic.Camara, "Cambiar tu foto", Modifier.size(12.dp), tint = Color.Black) }
+            }
+            Text(nombre, style = titulo(20), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
+        }
+    }
+}
+
+/**
+ * Encuadrar tu banner antes de subirlo: arrastra para moverlo y acércalo (pellizcando o con la barra). Debajo se ve tu
+ * foto y tu nombre como en tu perfil; las dos rayas marcan la franja que se ve en el PC y la tablet. Se sube el
+ * rectángulo 2:1 que se ve, de [com.nocheconfy.apolus.amigos.Banners.ANCHO] px.
+ */
+@Composable
+internal fun EncuadreBannerVista(img: ImageBitmap, inicial: EncuadreBanner?, alListo: () -> Unit, alCancelar: () -> Unit, alOcupar: (Boolean) -> Unit = {}) {
+    val perfil by Amigos.perfil.collectAsState()
+    val ctx = LocalContexto.current
+    var zoom by remember(img) { mutableStateOf(inicial?.zoom ?: 1f) }
+    // el centro de lo que se ve, en píxeles de la foto
+    var cx by remember(img) { mutableStateOf((inicial?.cx ?: 0.5f) * img.width) }
+    var cy by remember(img) { mutableStateOf((inicial?.cy ?: 0.5f) * img.height) }
+    var marco by remember { mutableStateOf(IntSize.Zero) }
+    var ocupado by remember { mutableStateOf(false) }
+    val alcance = rememberCoroutineScope()
+    // con zoom 1, la foto tapa el marco justo
+    fun escala(z: Float = zoom) = if (marco.width == 0) 1f else maxOf(marco.width / img.width.toFloat(), marco.height / img.height.toFloat()) * z
+    fun limitar() {
+        val s = escala()
+        val mw = marco.width / (2f * s)
+        val mh = marco.height / (2f * s)
+        cx = cx.coerceIn(mw.coerceAtMost(img.width / 2f), (img.width - mw).coerceAtLeast(img.width / 2f))
+        cy = cy.coerceIn(mh.coerceAtMost(img.height / 2f), (img.height - mh).coerceAtLeast(img.height / 2f))
+    }
+    LaunchedEffect(ocupado) { alOcupar(ocupado) }
+    LaunchedEffect(marco) { limitar() }
+    Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().clip(RoundedCornerShape(30.dp)).background(Color(0xFF1E1E21)).padding(22.dp)) {
+        Text("Encuadra tu banner", style = titulo(22))
+        Text("Arrástralo para moverlo y acércalo si quieres.", style = cuerpo(14, A.Suave), modifier = Modifier.padding(top = 4.dp, bottom = 16.dp))
+        Canvas(
+            Modifier.fillMaxWidth().aspectRatio(2f).clip(RoundedCornerShape(20.dp)).background(Color.Black)
+                .onSizeChanged { marco = it }
+                .pointerInput(img) {
+                    detectTransformGestures { _, pan, z, _ ->
+                        zoom = (zoom * z).coerceIn(1f, 5f)
+                        val s = escala()
+                        cx -= pan.x / s
+                        cy -= pan.y / s
+                        limitar()
+                    }
+                }
+        ) {
+            val s = escala()
+            val w = img.width * s
+            val h = img.height * s
+            drawImage(
+                img, IntOffset.Zero, IntSize(img.width, img.height),
+                IntOffset((size.width / 2 - cx * s).roundToInt(), (size.height / 2 - cy * s).roundToInt()),
+                IntSize(w.roundToInt(), h.roundToInt()), filterQuality = FilterQuality.High,
+            )
+            // la franja del PC (lo de arriba y abajo de las rayas no se ve allí)
+            val banda = size.height * 0.36f
+            for (y in listOf((size.height - banda) / 2f, (size.height + banda) / 2f)) {
+                drawLine(Color.White.copy(alpha = 0.55f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx(),
+                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())))
+            }
+        }
+        // así se verá: tu foto montada encima, como en tu perfil
+        val p = perfil
+        if (p != null) Row(Modifier.padding(start = 14.dp).subir(30.dp), verticalAlignment = Alignment.Bottom) {
+            Box(Modifier.size(70.dp).clip(CircleShape).background(Color(0xFF1E1E21)), contentAlignment = Alignment.Center) {
+                AvatarAmigo(p.nombre, p.color, 62.dp, id = p.id, foto = p.foto)
+            }
+            Text(p.nombre, style = titulo(20), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp, bottom = 4.dp))
+        }
+        Text("Entre las rayas: lo que se ve en el PC y la tablet.", style = cuerpo(12, A.Tenue), modifier = Modifier.padding(top = 8.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Ic.Lupa, null, Modifier.size(18.dp), tint = A.Suave)
+            Deslizador((zoom - 1f) / 4f, Modifier.weight(1f).padding(start = 12.dp)) { f ->
+                zoom = 1f + 4f * f
+                limitar()
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
+            BotonPastilla("Cancelar", blanco = false) { if (!ocupado) alCancelar() }
+            BotonPastilla(if (ocupado) "Guardando…" else "Usar banner", Ic.Hecho) {
+                if (ocupado || marco.width <= 0) return@BotonPastilla
+                ocupado = true
+                val s = escala()
+                val w = marco.width / s
+                val h = marco.height / s
+                val x = (cx - w / 2f).coerceIn(0f, (img.width - w).coerceAtLeast(0f))
+                val y = (cy - h / 2f).coerceIn(0f, (img.height - h).coerceAtLeast(0f))
+                val encuadre = EncuadreBanner(zoom, cx / img.width, cy / img.height)
+                alcance.launch {
+                    try {
+                        // que quepa en el servidor (400 000 letras en base64): si la foto tiene mucho detalle, algo menos de calidad
+                        val jpeg = withContext(Dispatchers.Default) {
+                            var q = 84
+                            var b = Imagenes.jpegRecorte(img, x, y, w, h, com.nocheconfy.apolus.amigos.Banners.ANCHO, com.nocheconfy.apolus.amigos.Banners.ALTO, q)
+                            while (b.size > 290_000 && q > 50) {
+                                q -= 10
+                                b = Imagenes.jpegRecorte(img, x, y, w, h, com.nocheconfy.apolus.amigos.Banners.ANCHO, com.nocheconfy.apolus.amigos.Banners.ALTO, q)
+                            }
+                            b
+                        }
+                        Amigos.ponerBanner(jpeg)
+                        perfil?.id?.let { id -> withContext(Dispatchers.IO) { BannerOriginal.guardar(ctx, id, img, encuadre) } }
+                        Avisos.decir("Banner cambiado")
+                        alListo()
+                    } catch (e: Exception) {
+                        Avisos.decir((e as? FalloNube)?.message ?: "No se ha podido cambiar el banner")
+                    } finally {
+                        ocupado = false
                     }
                 }
             }

@@ -155,7 +155,7 @@ private val INDICE = listOf(
     Entrada("Icono de la app", SubAjuste.Personalizacion), Entrada("Bordes de portada", SubAjuste.Personalizacion),
     Entrada("Estilos del reproductor", SubAjuste.Personalizacion), Entrada("Etiqueta del disco", SubAjuste.Personalizacion),
     Entrada("Cristal esmerilado (desenfoque)", SubAjuste.Personalizacion), Entrada("Gestos: deslizar canciones", SubAjuste.Personalizacion),
-    Entrada("Marcas de descargada y en tu móvil", SubAjuste.Personalizacion), Entrada("Etiqueta IA (música hecha con inteligencia artificial)", SubAjuste.Personalizacion),
+    Entrada("Marcas de descargada y en tu móvil", SubAjuste.Personalizacion), Entrada("Etiqueta IA (música hecha con inteligencia artificial)", SubAjuste.Personalizacion), Entrada("Temas de temporada (Navidad)", SubAjuste.Personalizacion), Entrada("Recorrido por Apolus", SubAjuste.AcercaDe), Entrada("Tu Odisea (tu año en música, como un Wrapped)", SubAjuste.AcercaDe),
     Entrada("Calidad del audio de internet", SubAjuste.Comportamiento), Entrada("Canciones guardadas", SubAjuste.Almacenamiento),
     Entrada("Espacio que ocupa", SubAjuste.Almacenamiento), Entrada("Borrar letras guardadas", SubAjuste.Almacenamiento),
     Entrada("Copia de seguridad (exportar e importar)", SubAjuste.Almacenamiento),
@@ -566,6 +566,8 @@ private fun ReproduccionPantalla(nav: Navegacion) {
                 FilaSi(Ic.Mudo, A.Rosa, "Pausar al quitar el volumen", "Al bajar el volumen del todo", op = Op.pausarSinVolumen)
                 FilaSi(Ic.Historial, A.Azul, "Recordar la última canción", "La cola y el punto donde ibas, al volver a abrir", op = Op.recordar)
                 FilaSi(Ic.Aleatorio, A.Amarillo, "Mantener el aleatorio", "Al tocar otra canción, sigue en aleatorio", op = Op.mantenerAleatorio)
+                FilaSi(Ic.Ola, A.Celeste, "Reproducción automática", "Al acabar un álbum o una lista, siguen sonando canciones parecidas",
+                    op = Op.seguirSonando)
                 FilaSi(Ic.Siguiente, A.Turquesa, "Omitir silencios", "Salta los trozos sin sonido de las canciones", op = Op.omitirSilencios)
             }
         }
@@ -770,6 +772,9 @@ private fun PersonalizacionPantalla(nav: Navegacion) {
         item { Separador() }
         // el acento (oro, plata, blanco…)
         item { BloqueAcento(Bloque) }
+        item { Separador() }
+        // los temas de temporada (Navidad)
+        item { BloqueTemporada(Bloque) }
         item { Separador() }
         // bordes de portada
         item {
@@ -1195,12 +1200,15 @@ private fun AcercaDePantalla(nav: Navegacion) {
                 Text("Versión $version", style = cuerpo(14, A.Suave))
             }
         }
+        item { FilaRecorrido(nav) }
+        item { Spacer(Modifier.height(10.dp)) }
+        item { FilaOdisea() }
         item {
             Tarjeta {
                 FilaInfo(Ic.Nota, A.Turquesa, "Tu música", "Lee los archivos de música del móvil; no sube nada a ningún sitio")
                 FilaInfo(Ic.Letra, A.Violeta, "Letras", "LyricsPlus (palabra a palabra) y LRCLIB, gratis y sin cuenta")
                 FilaInfo(Ic.Chispa, A.Violeta, "Música hecha con IA", "La etiqueta de YouTube y la lista abierta de spotify-ai-blocker (CennoxX, licencia MIT)")
-                FilaInfo(Ic.Escudo, A.VerdeVivo, "Sin anuncios ni cuentas", "Lo escuchado se queda en este móvil")
+                FilaInfo(Ic.Escudo, A.VerdeVivo, "Sin anuncios, y la cuenta es opcional", "Lo escuchado se queda en este móvil")
             }
         }
         item {

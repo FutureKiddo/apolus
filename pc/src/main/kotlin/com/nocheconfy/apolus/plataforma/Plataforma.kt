@@ -165,6 +165,23 @@ class Cajon(private val f: File) {
     }
 }
 
+/**
+ * Guarda una imagen PNG en tu carpeta de Imágenes (Imágenes\\Apolus) y abre la carpeta con ella marcada. En el PC no
+ * hay hoja de compartir: [compartir] no cambia nada. Devuelve dónde ha quedado o null si no se ha podido.
+ */
+@Suppress("UNUSED_PARAMETER")
+fun guardarImagen(ctx: Contexto, png: ByteArray, nombre: String, compartir: Boolean): String? = runCatching {
+    val casa = System.getProperty("user.home")
+    val imagenes = listOf(File(casa, "Pictures"), File(casa, "Imágenes")).firstOrNull { it.isDirectory } ?: File(casa, "Pictures")
+    val dir = File(imagenes, "Apolus").apply { mkdirs() }
+    var f = File(dir, "$nombre.png")
+    var n = 2
+    while (f.exists()) f = File(dir, "$nombre ($n).png").also { n++ }
+    f.writeBytes(png)
+    if (System.getProperty("apolus.prueba") != "1") runCatching { ProcessBuilder("explorer.exe", "/select,", f.absolutePath).start() }
+    "En Imágenes › Apolus"
+}.getOrNull()
+
 /** En el PC no hay hoja de compartir: quien llama lo copia al portapapeles. */
 @Suppress("UNUSED_PARAMETER")
 fun compartirTexto(ctx: Contexto, texto: String): Boolean = false
@@ -459,6 +476,23 @@ object Imagenes {
             org.jetbrains.skia.FilterMipmap(org.jetbrains.skia.FilterMode.LINEAR, org.jetbrains.skia.MipmapMode.LINEAR), null, true)
         return sup.makeImageSnapshot().encodeToData(org.jetbrains.skia.EncodedImageFormat.JPEG, calidad)!!.bytes
     }
+
+    /** Unos bytes de imagen enteros (sin recortar), como mucho de [max] px de lado (tu banner). */
+    fun enteraDeBytes(b: ByteArray, max: Int): ImageBitmap? = runCatching { foto(b, max) }.getOrNull()
+
+    /** El rectángulo ([x], [y], [w], [h], en píxeles de [img]) como JPEG de [finW]×[finH] (tu banner). */
+    fun jpegRecorte(img: ImageBitmap, x: Float, y: Float, w: Float, h: Float, finW: Int, finH: Int, calidad: Int = 84): ByteArray {
+        val s = SkImage.makeFromBitmap(img.asSkiaBitmap())
+        val sup = Surface.makeRasterN32Premul(finW, finH)
+        sup.canvas.clear(0xFF1E1E21.toInt())
+        sup.canvas.drawImageRect(s, Rect.makeXYWH(x, y, w, h), Rect.makeWH(finW.toFloat(), finH.toFloat()),
+            org.jetbrains.skia.FilterMipmap(org.jetbrains.skia.FilterMode.LINEAR, org.jetbrains.skia.MipmapMode.LINEAR), null, true)
+        return sup.makeImageSnapshot().encodeToData(org.jetbrains.skia.EncodedImageFormat.JPEG, calidad)!!.bytes
+    }
+
+    /** [img] como PNG (la tarjeta de tu Odisea). */
+    fun png(img: ImageBitmap): ByteArray =
+        SkImage.makeFromBitmap(img.asSkiaBitmap()).encodeToData(org.jetbrains.skia.EncodedImageFormat.PNG)!!.bytes
 
     /** La misma imagen reducida a [lado]×[lado] (para sacarle los colores). */
     fun escalar(img: ImageBitmap, lado: Int): ImageBitmap {

@@ -143,6 +143,9 @@ fun Encabezado(kicker: String, nombre: String, modifier: Modifier = Modifier, al
 /** Las esquinas de las portadas, según «Bordes de portada» (Ajustes › Personalización). */
 fun esquinas(dp: Int): Shape = RoundedCornerShape((dp * com.nocheconfy.apolus.datos.Op.bordes.v).dp)
 
+/** «De dónde» suena, entre comillas (las búsquedas ya las traen: «así»). */
+fun entreComillas(t: String) = if (t.startsWith("«")) t else "«$t»"
+
 /** Un aviso pequeño que aparece un momento encima del mini reproductor. */
 object Avisos {
     var texto by mutableStateOf<String?>(null)
@@ -230,6 +233,8 @@ fun FilaCancion(c: Cancion, sonando: Boolean, modifier: Modifier = Modifier, num
             Modifier.fillMaxWidth().graphicsLayer { translationX = corrida.value }.clip(RoundedCornerShape(18.dp))
                 .background(if (corrida.value != 0f && !sonando) Color.Black else fondoFila)
                 .hoverable(encima)
+                // botón derecho o mantener el dedo: el menú de la canción
+                .menuCancion(c)
                 .pointerInput(der, izq, escritorio) {
                     // con ratón no se desliza; en la tablet (diseño ancho, pero con el dedo), sí
                     if (escritorio && !Tactil.si) return@pointerInput

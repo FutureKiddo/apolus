@@ -141,7 +141,8 @@ object Mezclas {
                 val o = ms.getJSONObject(i)
                 val cs = o.getJSONArray("c")
                 val canciones = (0 until cs.length()).mapNotNull { k -> cs.getJSONObject(k).let { x -> if (x.has("l")) Biblioteca.cancion(x.getLong("l")) else EnRed.leer(x) } }
-                if (canciones.isEmpty()) null
+                // (una lista hecha por ti se queda aunque le quites todas: es tuya)
+                if (canciones.isEmpty() && !o.optString("de").startsWith(PROPIA)) null
                 else Mezcla(o.getString("id"), o.getString("tipo"), o.getString("k"), o.getString("t"), o.optString("d"), canciones,
                     o.optLong("creada"), o.optBoolean("g"), o.optString("de"), o.optString("cl"))
             }
@@ -201,6 +202,57 @@ object Mezclas {
         val antes = _mezclas.value.firstOrNull { it.tipo == m.tipo && it.de == m.de }
         _mezclas.value = _mezclas.value.filter { !(it.tipo == m.tipo && it.de == m.de) } + m.copy(guardada = true, clase = antes?.clase ?: m.clase)
         guardar()
+    }
+
+    // ---------------------------------------------------------------- tus listas (el menú de una canción)
+
+    /** El «de» de las listas que haces tú desde el menú de una canción («Añadir a una lista › Nueva lista»). */
+    const val PROPIA = "propia:"
+
+    /**
+     * Tus listas, a las que se pueden añadir canciones: las que traes (de Spotify, YouTube Music, capturas…) y las que
+     * haces tú; no los álbumes ni las mezclas que hace Apolus. La última que has tocado, primero.
+     */
+    fun listasTuyas(): List<Mezcla> = _mezclas.value.filter { it.tipo == "spotify" && !it.esAlbum }.sortedByDescending { it.creada }
+
+    /** Si [id] es una lista tuya que se puede cambiar (traída o hecha por ti, también un álbum traído). */
+    fun esEditable(id: String?): Boolean = id != null && mezcla(id)?.tipo == "spotify"
+
+    /** Añade [c] al final de la lista [id]. false si ya estaba (o si aún no se han leído tus listas). */
+    fun anadirCancion(id: String, c: Cancion): Boolean {
+        if (!leida) return false
+        val m = mezcla(id) ?: return false
+        if (m.canciones.any { it.id == c.id }) return false
+        EnRed.recordar(listOf(c))
+        // sube arriba en «Añadir a una lista» (la última que has tocado, primero)
+        _mezclas.value = _mezclas.value.map { if (it.id == id) it.copy(canciones = it.canciones + c, creada = System.currentTimeMillis()) else it }
+        guardar()
+        return true
+    }
+
+    /** Quita la canción [cancion] de la lista [id]. */
+    fun quitarCancion(id: String, cancion: Long) {
+        _mezclas.value = _mezclas.value.map { m -> if (m.id == id) m.copy(canciones = m.canciones.filter { it.id != cancion }) else m }
+        guardar()
+    }
+
+    /** Una lista nueva, tuya, con [canciones] (se guarda para siempre en tu Biblioteca, como las que traes). */
+    fun crearLista(titulo: String, canciones: List<Cancion>): Mezcla? {
+        if (!leida) return null
+        val ahora = System.currentTimeMillis()
+        val id = "propia-" + ahora.toString(36)
+        val m = Mezcla(id, "spotify", "Creada por ti", titulo.trim().ifBlank { nombreNuevo() }, "", canciones, ahora,
+            guardada = true, de = PROPIA + id, clase = "lista")
+        EnRed.recordar(canciones)
+        _mezclas.value = _mezclas.value + m
+        guardar()
+        return m
+    }
+
+    /** «Mi lista n.º 3»: el primer número que no tengas ya. */
+    fun nombreNuevo(): String {
+        val usados = _mezclas.value.map { it.titulo }.toSet()
+        return (1..999).map { "Mi lista n.º $it" }.first { it !in usados }
     }
 
     /** «Duki, Trueno, Milo J y más»: los artistas que más salen. */

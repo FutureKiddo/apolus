@@ -44,12 +44,12 @@ compose.desktop {
             // lo que va junto a Apolus.exe: el ayudante de la sesión multimedia de Windows (pc/sesion, ApolusSesion.exe)
             appResourcesRootDir.set(project.layout.projectDirectory.dir("recursos"))
             // lo que necesita de Java: el servidor local de internet (httpserver), NewPipe (dynalink, scripting), las
-            // conexiones seguras (crypto.ec) y jaudiotagger (logging)
-            modules("java.instrument", "java.net.http", "jdk.dynalink", "jdk.httpserver", "jdk.unsupported", "java.scripting",
+            // conexiones seguras (crypto.ec; crypto.mscapi: los certificados de Windows, ver RedDeWindows) y jaudiotagger (logging)
+            modules("java.instrument", "java.net.http", "jdk.dynalink", "jdk.httpserver", "jdk.unsupported", "java.scripting", "jdk.crypto.mscapi",
                 "java.logging", "java.naming", "jdk.crypto.ec", "java.sql")
             targetFormats(TargetFormat.Msi, TargetFormat.Exe)
             packageName = "Apolus"
-            packageVersion = "0.23.1"
+            packageVersion = "0.27.1"
             vendor = "Noche Confy"
             windows {
                 iconFile.set(project.file("icono.ico"))

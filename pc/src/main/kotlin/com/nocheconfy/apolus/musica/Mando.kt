@@ -45,6 +45,14 @@ object Mando {
     private var sonando = false
     private var fallosSeguidos = 0
 
+    // «Reproducción automática» (ver Continuar)
+    /** sube cada vez que pones otra cola: lo que llegue para la de antes ya no se añade */
+    private var generacion = 0
+    /** buscando ya las que seguirán a esta cola (para no pedirlas dos veces) */
+    private var buscandoMas: kotlinx.coroutines.Job? = null
+    /** la cola se ha acabado mientras se buscaban: en cuanto lleguen, suenan */
+    private var esperandoMas = false
+
     // lo escuchado de la canción de ahora
     private var tramoDesde = 0L
     private var acumulado = 0L
@@ -106,6 +114,7 @@ object Mando {
         EnRed.recordar(lista)
         desde = nombre
         mezclar = aleatorio || (Op.mantenerAleatorio.v && mezclar)
+        generacion++
         cola.clear()
         cola += lista
         val primera = if (aleatorio) lista.indices.random() else inicio.coerceIn(lista.indices)
@@ -120,6 +129,7 @@ object Mando {
         EnRed.recordar(lista)
         desde = nombre
         mezclar = false
+        generacion++
         cola.clear()
         cola += lista
         orden = cola.indices.toMutableList()
@@ -146,6 +156,7 @@ object Mando {
             motor.seguir()
             sonando = true
             tramoDesde = System.currentTimeMillis()
+            seguirSiAcaba()
         } else {
             cerrarTramo()
             motor.pausar()
@@ -166,6 +177,14 @@ object Mando {
         if (Enlace.mandar("anterior")) return
         if (orden.isEmpty()) return
         if (posicion() > 3000 || pos == 0) empezar(0, true) else { pos--; empezar(0, true) }
+    }
+
+    /** La canción de antes, aunque esta vaya ya por la mitad (al deslizar el reproductor a pantalla completa). */
+    fun cancionAnterior() {
+        if (Enlace.mandar("antes")) return
+        if (orden.isEmpty()) return
+        if (pos > 0) pos-- else if (modoRepetir == Repetir.TODAS) pos = orden.lastIndex
+        empezar(0, true)
     }
 
     fun saltar(ms: Long) {
@@ -241,6 +260,16 @@ object Mando {
         refrescar()
     }
 
+    /** «Reproducir ahora» (el menú de una canción): [c] suena ya, sin perder la cola (entra justo después de la que sonaba). */
+    fun ahora(c: Cancion) {
+        if (Enlace.mandar("ahora") { put("c", Enlace.ident(c)) }) return
+        EnRed.recordar(listOf(c))
+        if (cola.isEmpty()) return tocar(listOf(c))
+        despues(c)
+        pos = (pos + 1).coerceAtMost(orden.lastIndex)
+        empezar(0, true)
+    }
+
     fun aleatorio() {
         if (Enlace.mandar("aleatorio") { put("si", !_estado.value.aleatorio) }) return
         mezclar = !mezclar
@@ -284,6 +313,7 @@ object Mando {
         if (lista.isEmpty()) return
         EnRed.recordar(lista)
         desde = nombre
+        generacion++
         cola.clear()
         cola += lista
         orden = cola.indices.toMutableList()
@@ -311,6 +341,39 @@ object Mando {
         fallosSeguidos = 0
         refrescar()
         guardar()
+        if (sonar) seguirSiAcaba()
+    }
+
+    /**
+     * «Reproducción automática»: si la que empieza es la última de la cola (y no se repite nada), se buscan ya
+     * canciones parecidas y se añaden detrás, para que al acabar esta siga sonando (con su fundido, como las demás).
+     */
+    private fun seguirSiAcaba() {
+        if (Enlace.controlando.value != null || orden.isEmpty()) return
+        if (!com.nocheconfy.apolus.datos.Continuar.toca(modoRepetir == Repetir.NO, pos == orden.lastIndex)) return
+        if (buscandoMas?.isActive == true) return
+        val vez = generacion
+        val base = orden.mapNotNull { cola.getOrNull(it) }
+        buscandoMas = alcance.launch {
+            val mas = runCatching { com.nocheconfy.apolus.datos.Continuar.parecidas(base) }.getOrDefault(emptyList())
+            // mientras tanto has puesto otra cola, o ya no es la última (has añadido tú más): nada que hacer
+            if (vez != generacion || mas.isEmpty()) { esperandoMas = false; return@launch }
+            val desde0 = cola.size
+            val ultima = orden.lastIndex
+            cola += mas
+            orden.addAll(desde0 until cola.size)
+            // se acabó mientras se buscaban (y sigue en la última): suena ya la primera de las nuevas
+            if (esperandoMas && pos == ultima) {
+                esperandoMas = false
+                pos++
+                empezar(0, true)
+            } else {
+                esperandoMas = false
+                prepararSiguiente()
+                refrescar()
+                guardar()
+            }
+        }
     }
 
     /** «Igualar el volumen» de [c] si aún no está medida: se mide ahora (sonando ya) y se aplica poco a poco. */
@@ -372,6 +435,7 @@ object Mando {
         fallosSeguidos = 0
         refrescar()
         guardar()
+        seguirSiAcaba()
     }
 
     private fun alAcabar() {
@@ -380,7 +444,11 @@ object Mando {
             modoRepetir == Repetir.UNA -> empezar(0, true)
             pos + 1 < orden.size -> { pos++; empezar(0, true) }
             modoRepetir == Repetir.TODAS && orden.isNotEmpty() -> { pos = 0; empezar(0, true) }
-            else -> { sonando = false; refrescar(); guardar() }
+            else -> {
+                sonando = false; refrescar(); guardar()
+                // «Reproducción automática»: si aún se buscan las que siguen (o ni se empezó), suenan en cuanto lleguen
+                if (Op.seguirSonando.v && Enlace.controlando.value == null) { esperandoMas = true; seguirSiAcaba() }
+            }
         }
     }
 

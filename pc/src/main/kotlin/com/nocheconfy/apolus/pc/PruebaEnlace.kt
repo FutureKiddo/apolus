@@ -83,3 +83,25 @@ internal fun pruebaEnlace(papel: String) {
     di("fin")
     kotlin.system.exitProcess(0)
 }
+
+/**
+ * ¿Escucha en la red el PC al abrir? Sin aparatos enlazados no (para que Windows no pregunte por el cortafuegos en un PC
+ * que no es tuyo) y, al abrir «Dispositivos» (despertar), sí. Con -Dapolus.datos=… (una carpeta de prueba) y
+ * -Dapolus.enlace.soloLocal=1 (127.0.0.1: tampoco pregunta nada aquí).
+ */
+internal fun pruebaEscucha() {
+    System.setProperty("apolus.prueba", "1")
+    System.setProperty("apolus.mudo", "1")
+    val ctx = Contexto.app
+    Opciones.cargar(ctx)
+    fun puerto() = runCatching { java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", System.getProperty("apolus.enlace.puerto")?.toIntOrNull() ?: 47766), 500) }; true }.getOrDefault(false)
+    runBlocking {
+        withContext(Dispatchers.Main) { Enlace.iniciar(ctx) }
+        Thread.sleep(1500)
+        println("escucha: al abrir activo=${Enlace.activo.value} puerto=${puerto()}")
+        withContext(Dispatchers.Main) { Enlace.despertar() }
+        Thread.sleep(1500)
+        println("escucha: tras despertar activo=${Enlace.activo.value} puerto=${puerto()}")
+    }
+    kotlin.system.exitProcess(0)
+}

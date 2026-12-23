@@ -174,6 +174,7 @@ private fun PanelEscucharEn(nav: Navegacion) {
     val estado by Mando.estado.collectAsState()
     val activo by Enlace.activo.collectAsState()
     if (abierto) DisposableEffect(Unit) {
+        Enlace.despertar()
         EnlaceAparato.oirLaRed(ctx, true)
         onDispose { EnlaceAparato.oirLaRed(ctx, false) }
     }
@@ -412,6 +413,7 @@ fun TiraEnlace() {
 fun DispositivosPantalla(nav: Navegacion) {
     val ctx = LocalContexto.current
     DisposableEffect(Unit) {
+        Enlace.despertar()
         EnlaceAparato.oirLaRed(ctx, true)
         onDispose { EnlaceAparato.oirLaRed(ctx, false) }
     }

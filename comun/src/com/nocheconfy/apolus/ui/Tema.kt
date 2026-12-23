@@ -51,7 +51,7 @@ object A {
      */
     val Acento: Color
         @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable
-        get() = LocalAcento.current ?: acentoDe(com.nocheconfy.apolus.datos.Op.acento.v)
+        get() = LocalAcento.current ?: Temporada.tema?.acento ?: acentoDe(com.nocheconfy.apolus.datos.Op.acento.v)
 
     /** El texto y los iconos que van encima del acento (en un botón dorado, casi negro con un poco de su color). */
     val SobreAcento: Color
@@ -61,7 +61,7 @@ object A {
     /** Los rótulos pequeños de encima de cada sección: del acento (en blanco, grises, como siempre). */
     val Rotulo: Color
         @androidx.compose.runtime.Composable @androidx.compose.runtime.ReadOnlyComposable
-        get() = if (LocalAcento.current == null && com.nocheconfy.apolus.datos.Op.acento.v == "blanco") Tenue else Acento
+        get() = if (LocalAcento.current == null && Temporada.tema == null && com.nocheconfy.apolus.datos.Op.acento.v == "blanco") Tenue else Acento
 }
 
 /** Un acento propio para una parte de la pantalla (en la página de un álbum o un artista: el color de su portada). */
@@ -260,6 +260,10 @@ object Ic {
     val Chispa = icono("M12 3c.6 4.6 2.4 6.4 7 7-4.6.6-6.4 2.4-7 7-.6-4.6-2.4-6.4-7-7 4.6-.6 6.4-2.4 7-7zM18.5 15.5c.25 1.7.8 2.25 2.5 2.5-1.7.25-2.25.8-2.5 2.5-.25-1.7-.8-2.25-2.5-2.5 1.7-.25 2.25-.8 2.5-2.5z", relleno = true)
     /** un enlace (dos eslabones) */
     val Cadena = icono("M10.2 13.8a4 4 0 0 0 5.6 0l3.1-3.1a4 4 0 0 0-5.6-5.6l-1.4 1.4M13.8 10.2a4 4 0 0 0-5.6 0l-3.1 3.1a4 4 0 0 0 5.6 5.6l1.4-1.4")
+    /** solo tuyo (lo que escuchas no sale de tu aparato) */
+    val Candado = icono("M7.5 10.5V8a4.5 4.5 0 0 1 9 0v2.5M6 10.5h12a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-7.5a1 1 0 0 1 1-1zM12 14.2v2.3")
+    /** compartir (la tarjeta de tu Odisea) */
+    val Compartir = icono("M8.6 13.3l6.8 3.9M15.4 6.8l-6.8 3.9M18 3.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM6 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5zM18 15.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5z")
     /** ver (cómo te ven) */
     val Ojo = icono("M2.5 12c2.2-4.2 5.4-6.5 9.5-6.5s7.3 2.3 9.5 6.5c-2.2 4.2-5.4 6.5-9.5 6.5S4.7 16.2 2.5 12zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z")
 }
