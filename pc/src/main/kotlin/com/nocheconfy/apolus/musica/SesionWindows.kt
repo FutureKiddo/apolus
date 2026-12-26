@@ -1,5 +1,5 @@
-// Apolus en la «sesión multimedia» de Windows: lo que suena sale en el panel de volumen, en FluentFlyout y en Orbit (la
-// isla, la Interfaz Ctrl+Shift+F12 y los widgets), y las teclas de música del teclado o los botones de Orbit lo manejan.
+// Apolus en la «sesión multimedia» de Windows: lo que suena sale en el panel de volumen, en FluentFlyout y en Elysium (la
+// isla, la Interfaz Ctrl+Shift+F12 y los widgets), y las teclas de música del teclado o los botones de Elysium lo manejan.
 // Java no llega ahí, así que lo hace el ayudante ApolusSesion.exe (pc/sesion, en C#): aquí se le cuenta lo que suena y se
 // obedece lo que pulsan fuera.
 package com.nocheconfy.apolus.musica
@@ -45,7 +45,7 @@ object SesionWindows {
                 p.inputStream.bufferedReader(Charsets.UTF_8).forEachLine { orden -> alcance.launch { obedecer(orden.trim()) } }
             }
         }
-        // lo que suena, cada vez que cambia; y la posición cada 5 s (Orbit la usa para la letra)
+        // lo que suena, cada vez que cambia; y la posición cada 5 s (Elysium la usa para la letra)
         alcance.launch { Mando.estado.collect { enviar(it, forzar = false) } }
         alcance.launch {
             while (true) {
@@ -56,7 +56,7 @@ object SesionWindows {
         }
     }
 
-    /** Lo que se pulsa fuera de Apolus (teclas de música, panel de volumen, Orbit). */
+    /** Lo que se pulsa fuera de Apolus (teclas de música, panel de volumen, Elysium). */
     private fun obedecer(orden: String) {
         val e = Mando.estado.value
         when {

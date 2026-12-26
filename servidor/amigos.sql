@@ -775,9 +775,50 @@ begin
   else '{}'::jsonb end;
 end $$;
 
+-- ---------------------------------------------------------------- tus gustos
+
+-- Tus gustos: lo que traes de tu Wrapped o tu Recap (artistas, canciones, ondas) y lo que pones a mano. Uno por
+-- perfil, igual en todos tus aparatos. [cambiado]: cuándo los cambió el aparato que los mandó (ms): gana el más nuevo.
+create table if not exists public.apolus_gustos (
+  perfil uuid primary key references public.apolus_perfiles (id) on delete cascade,
+  datos jsonb not null,
+  cambiado bigint not null default 0
+);
+
+-- Tus gustos ({datos, cambiado}), o null si aún no hay.
+create or replace function public.apolus_gustos() returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  pid uuid := public.apolus_mi_perfil();
+  r jsonb;
+begin
+  if pid is null then raise exception 'Este aparato no tiene perfil'; end if;
+  select jsonb_build_object('datos', g.datos, 'cambiado', g.cambiado) into r from public.apolus_gustos g where g.perfil = pid;
+  return r;
+end $$;
+
+-- Guarda tus gustos si son más nuevos ([cuando], ms) que los que hay, y devuelve los que quedan ({datos, cambiado}):
+-- si otro aparato tuyo los cambió después, vuelven esos.
+create or replace function public.apolus_poner_gustos(datos jsonb, cuando bigint) returns jsonb
+language plpgsql security definer set search_path = '' as $$
+declare
+  pid uuid := public.apolus_mi_perfil();
+begin
+  if pid is null then raise exception 'Este aparato no tiene perfil'; end if;
+  if datos is null or jsonb_typeof(datos) <> 'object' or length(datos::text) > 200000 then
+    raise exception 'Los gustos no tienen buena forma';
+  end if;
+  insert into public.apolus_gustos as g (perfil, datos, cambiado) values (pid, datos, coalesce(cuando, 0))
+    on conflict (perfil) do update set datos = excluded.datos, cambiado = excluded.cambiado
+    where g.cambiado < excluded.cambiado;
+  return public.apolus_gustos();
+end $$;
+
 -- ---------------------------------------------------------------- permisos
 
 revoke execute on function public.apolus_mi_perfil() from public, anon, authenticated;
+revoke execute on function public.apolus_gustos() from public, anon;
+revoke execute on function public.apolus_poner_gustos(jsonb, bigint) from public, anon;
 revoke execute on function public.apolus_letras(int) from public, anon, authenticated;
 revoke execute on function public.apolus_normal(text) from public, anon, authenticated;
 revoke execute on function public.apolus_vivo(jsonb) from public, anon, authenticated;
@@ -832,6 +873,8 @@ grant execute on function public.apolus_libre(text) to authenticated;
 grant execute on function public.apolus_crear_cuenta(text, text, text, text) to authenticated;
 grant execute on function public.apolus_entrar(text, text, text) to authenticated;
 grant execute on function public.apolus_cambiar_clave(text, text) to authenticated;
+grant execute on function public.apolus_gustos() to authenticated;
+grant execute on function public.apolus_poner_gustos(jsonb, bigint) to authenticated;
 
 -- Las tablas, cerradas: todo pasa por las funciones de arriba.
 alter table public.apolus_perfiles enable row level security;
@@ -844,6 +887,7 @@ alter table public.apolus_banners enable row level security;
 alter table public.apolus_estantes enable row level security;
 alter table public.apolus_cuentas enable row level security;
 alter table public.apolus_fallos_cuenta enable row level security;
+alter table public.apolus_gustos enable row level security;
 revoke all on public.apolus_perfiles from anon, authenticated;
 revoke all on public.apolus_aparatos from anon, authenticated;
 revoke all on public.apolus_amistades from anon, authenticated;
@@ -854,6 +898,7 @@ revoke all on public.apolus_banners from anon, authenticated;
 revoke all on public.apolus_estantes from anon, authenticated;
 revoke all on public.apolus_cuentas from anon, authenticated;
 revoke all on public.apolus_fallos_cuenta from anon, authenticated;
+revoke all on public.apolus_gustos from anon, authenticated;
 
 -- Lo que ya estaba publicado, sin cifras (0.25: tus horas son solo tuyas).
 update public.apolus_perfiles x set resumen = public.apolus_sin_cifras(x.resumen) where x.resumen is not null;

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- El widget de Apolus (4×2): cristal oscuro con filo de plata, la carátula a la izquierda y, a su lado, qué suena,
-     el avance y los mandos cromados. Igual que los de Gym Tracker y Lucero (mismo cristal, mismos glifos). -->
+     el avance y los mandos cromados. Igual que los de Nemeus y Glaux (mismo cristal, mismos glifos). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@android:id/background"
     android:layout_width="match_parent"

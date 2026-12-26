@@ -96,12 +96,13 @@ fun main(args: Array<String>) {
     if ("--prueba-escucha" in args) return pruebaEscucha()
     args.firstOrNull { it.startsWith("--prueba-lab=") }?.let { return pruebaLab(it.substringAfter('=')) }
     args.firstOrNull { it.startsWith("--prueba-amigos=") }?.let { return pruebaAmigos(it.substringAfter('=')) }
+    args.firstOrNull { it.startsWith("--prueba-gustos=") }?.let { return pruebaGustos(it.substringAfter('=')) }
     if (args.any { it == "--prueba-mini" }) return pruebaMini()
     Opciones.cargar(ctx)
     Escuchas.cargar(ctx)
     Sincronias.cargar(ctx)
     Favoritas.cargar(ctx)
-    com.nocheconfy.apolus.datos.ArtistasFavoritos.cargar(ctx)
+    com.nocheconfy.apolus.datos.ArtistasFavoritos.cargar(ctx); com.nocheconfy.apolus.datos.Gustos.cargar(ctx)
     EnRed.cargar(ctx)
     Preferencias.cargar(ctx)
     com.nocheconfy.apolus.datos.AspectoListas.cargar(ctx)
@@ -231,7 +232,7 @@ fun main(args: Array<String>) {
                 Mando.refrescar()
                 if (!pruebaMarco) {
                     SesionWindows.iniciar()
-                    PuenteElysium.iniciar(ctx)
+                    PuenteElysium.iniciar(ctx) { mostrar() }
                     com.nocheconfy.apolus.enlace.Enlace.iniciar(ctx)
                 }
             }
@@ -268,7 +269,7 @@ fun main(args: Array<String>) {
 private fun captura(dir: File, args: Array<String>) {
     dir.mkdirs()
     val ctx = Contexto.app
-    Opciones.cargar(ctx); Escuchas.cargar(ctx); Sincronias.cargar(ctx); Favoritas.cargar(ctx); com.nocheconfy.apolus.datos.ArtistasFavoritos.cargar(ctx); EnRed.cargar(ctx); Preferencias.cargar(ctx)
+    Opciones.cargar(ctx); Escuchas.cargar(ctx); Sincronias.cargar(ctx); Favoritas.cargar(ctx); com.nocheconfy.apolus.datos.ArtistasFavoritos.cargar(ctx); com.nocheconfy.apolus.datos.Gustos.cargar(ctx); EnRed.cargar(ctx); Preferencias.cargar(ctx)
     com.nocheconfy.apolus.datos.AspectoListas.cargar(ctx)
     com.nocheconfy.apolus.sonido.Laboratorio.cargar(ctx)
     // --lab=escenario,eq,8d,reverb,sonoridad,espacial,altavoces,escena:Concierto (en la copia de prueba)
@@ -471,6 +472,16 @@ private fun captura(dir: File, args: Array<String>) {
             }
         }
     }
+    // --gustos-capturas=<a.jpg,b.jpg>: «Tus gustos» como si eligieras esas capturas (espera a que se lean y se busquen);
+    // con --gustos-guardar, además, lo guarda
+    args.firstOrNull { it.startsWith("--gustos-capturas=") }?.let { a ->
+        val e = com.nocheconfy.apolus.ui.GustosEstado
+        e.leer(ctx, a.substringAfter('=').split(',').map { f -> File(f).name to { File(f).inputStream() as java.io.InputStream } })
+        val t0 = System.currentTimeMillis()
+        while ((e.leyendo != null || e.comprobando || (e.leidos == null && e.aviso == null)) && System.currentTimeMillis() - t0 < 120_000) Thread.sleep(200)
+        println("gustos: ${e.leidos?.artistas?.size} artistas · ${e.leidos?.canciones?.size} canciones · aviso ${e.aviso}")
+        if ("--gustos-guardar" in args) runBlocking(Dispatchers.Main) { e.guardar() }
+    }
     // --enlace=mando|peticion|enlazando|nada: tus aparatos de mentira, para ver «Escuchar en» y compañía
     args.firstOrNull { it.startsWith("--enlace=") }?.let { a ->
         runBlocking(Dispatchers.Main) { com.nocheconfy.apolus.enlace.Enlace.simular(a.substringAfter('='), if (ancho >= 900) "pc" else "movil") }
@@ -611,6 +622,7 @@ private fun captura(dir: File, args: Array<String>) {
             v == "aparatos" -> com.nocheconfy.apolus.ui.PanelAparatos.abierto = true
             v == "aparatos-reproductor" -> { nav.vista = Vista.Reproductor; nav.reproductor = true; com.nocheconfy.apolus.ui.PanelAparatos.abierto = true }
             v == "ondas" -> nav.abrir(Pagina.Ondas)
+            v == "gustos" -> nav.abrir(Pagina.Gustos)
             v == "sonido" -> nav.abrir(Pagina.Sonido)
             v == "spotify" -> nav.abrir(Pagina.Spotify)
             // la última lista traída de Spotify
@@ -985,7 +997,7 @@ private fun captura(dir: File, args: Array<String>) {
 private fun pruebaMini() {
     System.setProperty("apolus.mudo", "1")
     val ctx = Contexto.app
-    Opciones.cargar(ctx); Escuchas.cargar(ctx); Favoritas.cargar(ctx); com.nocheconfy.apolus.datos.ArtistasFavoritos.cargar(ctx)
+    Opciones.cargar(ctx); Escuchas.cargar(ctx); Favoritas.cargar(ctx); com.nocheconfy.apolus.datos.ArtistasFavoritos.cargar(ctx); com.nocheconfy.apolus.datos.Gustos.cargar(ctx)
     runBlocking { Biblioteca.cargar(ctx); withContext(Dispatchers.Main) { Mando.restaurar(); Mando.refrescar() } }
     application {
         VentanaMini(remember { iconoVentana() }, junto = { null }, alAbrirApolus = {}, alCerrar = { exitApplication() }, prueba = true)
@@ -1291,7 +1303,7 @@ private interface Shell : com.sun.jna.Library {
 }
 
 /**
- * El acceso de Apolus del menú Inicio lleva el mismo AppUserModelID («Apolus»): así Windows, FluentFlyout y Orbit saben
+ * El acceso de Apolus del menú Inicio lleva el mismo AppUserModelID («Apolus»): así Windows, FluentFlyout y Elysium saben
  * el nombre y el icono del reproductor. Se hace una vez (lo hace el ayudante, que sabe tocar accesos directos).
  */
 private fun marcarAcceso(ctx: Contexto) {
@@ -1475,6 +1487,87 @@ private fun pruebaCruce(arg: String) {
  * La cola de verdad (Mando y el altavoz, sin sonido) con archivos sueltos: «ruta1|ruta2|…|ms». Cada medio segundo dice
  * qué suena y por dónde va: la siguiente tiene que entrar sola al empezar la mezcla, con su posición desde el principio.
  */
+/**
+ * Tus gustos, paso a paso (en la copia de las pruebas: no toca lo tuyo). Los pasos van separados por «|»:
+ * leer:<a.jpg,b.jpg> (lee tu Wrapped o tu Recap y los busca) · guardar (lo leído, a tus gustos) · mezcla:<artista> ·
+ * descubrir · onda:<género> (hace esa mezcla y dice cuánto dura y de quién es) · continuar:<artista> (lo que sonaría al
+ * acabarse una lista suya) · ranking (tus artistas y su escena).
+ */
+private fun pruebaGustos(arg: String) {
+    System.setProperty("apolus.mudo", "1")
+    val ctx = Contexto.app
+    Opciones.cargar(ctx); Escuchas.cargar(ctx); EnRed.cargar(ctx); Favoritas.cargar(ctx)
+    com.nocheconfy.apolus.datos.ArtistasFavoritos.cargar(ctx)
+    runBlocking { Biblioteca.cargar(ctx) }
+    val g = com.nocheconfy.apolus.datos.Gustos
+    g.cargar(ctx)
+    val red = com.nocheconfy.apolus.red.Red
+    var leidos: com.nocheconfy.apolus.datos.Gustos.Leidos? = null
+    fun minutos(l: List<com.nocheconfy.apolus.datos.Cancion>) = l.sumOf { if (it.duracion > 0) it.duracion else 200_000L } / 60_000.0
+    fun contar(l: List<com.nocheconfy.apolus.datos.Cancion>, contexto: List<String>) {
+        val sin = l.count { it.duracion <= 0 }
+        println("  ${l.size} canciones · %.0f min (%.1f h)%s".format(java.util.Locale.ROOT, minutos(l), minutos(l) / 60, if (sin > 0) " · $sin sin duración" else ""))
+        val porArtista = l.groupingBy { it.artistaPrincipal }.eachCount().entries.sortedByDescending { it.value }
+        println("  artistas (${porArtista.size}): " + porArtista.joinToString(", ") { "${it.key} ${it.value}" })
+        val nada = l.filter { g.afinidad(it.artista, contexto) < 0.05 }
+        println("  sin nada que ver contigo ni con lo que suena: ${nada.size}" + if (nada.isEmpty()) "" else " → " + nada.joinToString(", ") { it.artista })
+        l.forEachIndexed { i, c -> println("   %2d. %s — %s · %d:%02d · afinidad %.2f".format(java.util.Locale.ROOT, i + 1, c.titulo, c.artista, c.duracion / 60_000, c.duracion / 1000 % 60, g.afinidad(c.artista, contexto))) }
+    }
+    for (paso in arg.split('|').map { it.trim() }.filter { it.isNotEmpty() }) {
+        val que = paso.substringBefore(':')
+        val de = paso.substringAfter(':', "")
+        val t0 = System.currentTimeMillis()
+        println("== $paso")
+        when (que) {
+            "leer" -> {
+                val capturas = de.split(',').map { f -> runBlocking { com.nocheconfy.apolus.plataforma.leerTexto(ctx, File(f).readBytes()) } }
+                val l = g.leerCapturas(capturas)
+                println("  leído en ${System.currentTimeMillis() - t0} ms: ${l.artistas.size} artistas · ${l.canciones.size} canciones · ondas ${l.ondas}")
+                val b = runBlocking { g.comprobar(l) }
+                leidos = b
+                b.artistas.forEach { println("   artista: ${it.nombre} · %.2f · ${it.fuente}%s".format(java.util.Locale.ROOT, it.peso, if (it.nombre in b.dudosos) " · NO SALE" else "")) }
+                b.canciones.forEach { println("   canción: ${it.titulo} — ${it.artista.ifBlank { "?" }} · ${it.fuente}") }
+                println("  comprobado en ${System.currentTimeMillis() - t0} ms")
+            }
+            "lineas" -> for (f in de.split(',')) {
+                val c = runBlocking { com.nocheconfy.apolus.plataforma.leerTexto(ctx, File(f).readBytes()) }
+                println("  ${File(f).name}: ${c.lineas.size} líneas")
+                c.lineas.sortedWith(compareBy({ it.y }, { it.x })).forEach { l ->
+                    println("   x %.3f y %.3f ancho %.3f alto %.3f · %s".format(java.util.Locale.ROOT, l.x, l.y, l.ancho, l.alto, l.texto))
+                }
+            }
+            "cortados" -> leidos?.let { println("  cortados: ${it.cortados} · dudosos: ${it.dudosos}") }
+            "guardar" -> leidos?.let { l ->
+                g.anadir(l.artistas.filter { it.nombre !in l.dudosos }, l.canciones.filter { it.artista.isNotBlank() }, l.ondas, corazon = true)
+                println("  guardado: ${g.declarados.value.artistas.size} artistas · ${g.declarados.value.canciones.size} canciones · ondas ${g.declarados.value.ondas}")
+            }
+            "ranking" -> {
+                runBlocking { g.completarVecinos() }
+                g.ranking().take(15).forEach { (n, p) -> println("   %-22s %.2f · con %s".format(java.util.Locale.ROOT, n, p, g.vecinosDe(n).take(6).joinToString(", ") { it.first })) }
+            }
+            "mezcla", "descubrir", "onda" -> {
+                runBlocking { g.completarVecinos() }
+                val tipo = if (que == "mezcla") "artista" else que
+                val m = runBlocking { com.nocheconfy.apolus.datos.Mezclas.probar(tipo, de.ifBlank { "descubrir" }) }
+                if (m == null) println("  no sale") else {
+                    println("  «${m.titulo}» · ${m.detalle} (${System.currentTimeMillis() - t0} ms)")
+                    contar(m.canciones, if (que == "mezcla") listOf(de) else emptyList())
+                }
+            }
+            "continuar" -> {
+                val cola = runCatching { runBlocking { red.buscar(de, com.nocheconfy.apolus.red.TipoRed.Canciones).canciones } }.getOrElse { println("  sin red: $it"); emptyList() }
+                    .filter { Biblioteca.normal(it.artista).contains(Biblioteca.normal(de)) }.take(10)
+                println("  la lista: " + cola.joinToString(", ") { it.titulo })
+                val r = runBlocking { com.nocheconfy.apolus.datos.Continuar.parecidas(cola) }
+                println("  sigue con (${System.currentTimeMillis() - t0} ms):")
+                contar(r, cola.map { it.artista })
+            }
+            else -> println("  ¿$que?")
+        }
+    }
+    kotlin.system.exitProcess(0)
+}
+
 private fun pruebaCola(arg: String) {
     System.setProperty("apolus.mudo", "1")
     val partes = arg.split('|')

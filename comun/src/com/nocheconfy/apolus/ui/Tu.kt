@@ -127,6 +127,8 @@ fun TuPantalla(nav: Navegacion) {
                     Separador()
                     LaunchedEffect(Unit) { com.nocheconfy.apolus.datos.Spotify.cargar(ctx) }
                     val deSpotify by com.nocheconfy.apolus.datos.Spotify.historial.collectAsState()
+                    Fila(Ic.Chispa, A.Fucsia, "Tus gustos", "Tus artistas y su escena · trae tu Wrapped o tu Recap") { nav.abrir(Pagina.Gustos) }
+                    Separador()
                     Fila(Ic.Importar, A.Acento, "Traer listas", "De Spotify, YouTube Music y más") { nav.abrir(Pagina.Importar) }
                     Separador()
                     Fila(

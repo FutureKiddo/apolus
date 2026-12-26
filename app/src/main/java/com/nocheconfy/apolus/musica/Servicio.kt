@@ -84,6 +84,8 @@ class Servicio : MediaSessionService() {
     private var audio: AudioManager? = null
     /** el widget de la pantalla de inicio (lo repinta al cambiar lo que suena) */
     private var widget: WidgetApolus.Puente? = null
+    /** Elysium (sus widgets): se le cuenta lo que suena al cambiar algo (ver Elysium.kt) */
+    private var elysium: Elysium.Puente? = null
     /** la batería de los cascos ha cambiado: se repinta el widget «Cascos» */
     private val bateriaCascos = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = WidgetCascos.avisoBateria(context, intent)
@@ -125,6 +127,8 @@ class Servicio : MediaSessionService() {
         Escuchas.cargar(this)
         com.nocheconfy.apolus.datos.EnRed.cargar(this)
         com.nocheconfy.apolus.sonido.Laboratorio.cargar(this)
+        // tus gustos: la reproducción automática sigue por la escena de lo que suena
+        com.nocheconfy.apolus.datos.Gustos.cargar(this)
         // tus amigos ven lo que suena (si lo compartes): se avisa en cada cambio, abajo en el oyente
         com.nocheconfy.apolus.amigos.Amigos.iniciar(applicationContext)
         suena = Pieza()
@@ -186,6 +190,7 @@ class Servicio : MediaSessionService() {
         contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, volumen)
         restaurarEstado()
         widget = WidgetApolus.Puente(this, alcance)
+        elysium = Elysium.Puente(this, alcance)
         if (WidgetCascos.permiso(this)) oyendoCascos = runCatching {
             androidx.core.content.ContextCompat.registerReceiver(
                 this, bateriaCascos, IntentFilter(WidgetCascos.AVISO_BATERIA), androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
@@ -541,6 +546,7 @@ class Servicio : MediaSessionService() {
         Efectos.conectar(b.audioSessionId)
         sesion?.let { s -> if (s.player !== local) s.player = local }
         widget?.seguir(local)
+        elysium?.seguir(local)
         // la de antes: solo su canción y sin repetir, bajando hasta callarse
         soloLaActual(a)
         val posA = a.currentPosition
@@ -677,11 +683,43 @@ class Servicio : MediaSessionService() {
             remoto = null
         }
         widget?.seguir(s.player)
+        elysium?.seguir(s.player)
     }
 
     /** El widget pide pintarse (lo han puesto o Android lo refresca): con lo que suena ahora. */
     fun refrescarWidget() {
         widget?.pintarTodo()
+    }
+
+    /** Elysium pide lo de ahora (al poner su widget, al encender el móvil…). */
+    fun enviarAElysium() {
+        elysium?.enviarAhora()
+    }
+
+    /** Una orden de un widget de Elysium: como los botones (el Puente le cuenta luego cómo ha quedado). */
+    fun ordenDeElysium(orden: String) {
+        val p = sesion?.player ?: return
+        when (orden) {
+            "play_pausa" -> when {
+                p.isPlaying || (p.playWhenReady && p.playbackState == Player.STATE_BUFFERING) -> {
+                    if (exo.isPlaying) fundidoCorto = true
+                    p.pause()
+                }
+                // la cola vacía (se cerró y el servicio sigue): la que se dejó al cerrar, como «reproducir» en el widget
+                p.mediaItemCount == 0 -> alcance.launch {
+                    val r = restaurado.await() ?: return@launch
+                    p.setMediaItems(r.mediaItems, r.startIndex, r.startPositionMs)
+                    p.prepare()
+                    p.play()
+                }
+                else -> {
+                    if (p.playbackState == Player.STATE_IDLE) p.prepare()
+                    p.play()
+                }
+            }
+            "siguiente" -> p.seekToNext()
+            "anterior" -> p.seekToPrevious()
+        }
     }
 
     // ------------------------------------------------------------ fundido al pausar y seguir
@@ -914,8 +952,10 @@ class Servicio : MediaSessionService() {
     override fun onDestroy() {
         if (instancia === this) instancia = null
         widget?.soltar()  // queda lo último, en pausa
+        elysium?.soltar()
         if (oyendoCascos) runCatching { unregisterReceiver(bateriaCascos) }
         widget = null
+        elysium = null
         remoto?.release()
         remoto = null
         reloj.removeCallbacks(tic)

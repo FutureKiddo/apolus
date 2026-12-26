@@ -29,6 +29,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -162,7 +164,12 @@ fun FondoTemporada(modifier: Modifier = Modifier.fillMaxSize()) {
 fun CapaTemporada(sonando: Boolean, modifier: Modifier = Modifier.fillMaxSize()) {
     val tema = Temporada.tema ?: return
     val t by rememberSegundos()
-    Canvas(modifier) {
+    // solo arriba (en la cabecera) y apagándose al bajar: por encima de las canciones estorbaba al leerlas
+    Canvas(modifier.graphicsLayer(compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen).drawWithContent {
+        drawContent()
+        drawRect(Brush.verticalGradient(0f to Color.Black, 0.2f to Color.Black, 0.44f to Color.Transparent),
+            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+    }) {
         when (tema) {
             TemaNavidad.Nevada -> nieve(t, 2..2) // y los copos grandes, por delante
             TemaNavidad.Terciopelo -> burbujas(t)

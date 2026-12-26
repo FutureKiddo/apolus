@@ -107,6 +107,8 @@ fun InicioPantalla(nav: Navegacion, estado: EstadoMusica) {
     Column(Modifier.fillMaxSize().verticalScroll(bajada).padding(bottom = RellenoAbajo)) {
         Oraculo(nav, canciones, muestra, estado, bajada)
         if (estado.cancion != null) AhoraSuena(nav, estado)
+        // lo último de tu Biblioteca, a un toque
+        key("accesos") { AccesosInicio(nav, estado, Modifier.padding(top = 14.dp)) }
         // del 1 de diciembre al 6 de enero: tu Odisea
         TarjetaAbrirOdisea(Modifier.padding(start = 16.dp, end = 16.dp, top = 22.dp).entrada())
         FilaMezclas(nav)

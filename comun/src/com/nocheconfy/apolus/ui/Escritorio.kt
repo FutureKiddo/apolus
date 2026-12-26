@@ -662,8 +662,7 @@ fun CabeceraLista(
 ) {
     val deMuestra by rememberTinte(muestra, Color(0xFF4A4A52))
     val color = tinte ?: deMuestra
-    Box(Modifier.fillMaxWidth()) {
-    Box(Modifier.matchParentSize().background(veloTinte(color)))
+    Box(Modifier.fillMaxWidth().veloPagina(tonoPagina(color), extra = 240.dp)) {
     Column(Modifier.fillMaxWidth()) {
         if (nav.pila.isNotEmpty()) {
             BotonIcono(Ic.Atras, "Volver", Modifier.padding(start = 24.dp, top = 18.dp), tam = 36.dp, iconoTam = 17.dp,
@@ -675,7 +674,7 @@ fun CabeceraLista(
                 Text(kicker, style = cuerpo(14, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.entrada(8.dp).then(if (alKicker != null) Modifier.clip(CircleShape).clickable(onClick = alKicker) else Modifier))
                 Text(titulo, style = titulo(if (titulo.length <= 14) 72 else if (titulo.length <= 26) 50 else 36), maxLines = 2,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 4.dp).entrada(16.dp))
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 4.dp).entrada(16.dp).marcaTitulo(LocalMarcaTitulo.current))
                 Text(detalle, style = cuerpo(14, A.Suave), maxLines = 1, modifier = Modifier.entrada(8.dp))
             }
         }

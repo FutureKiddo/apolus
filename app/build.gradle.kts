@@ -20,8 +20,8 @@ android {
         applicationId = "com.nocheconfy.apolus"
         minSdk = 29
         targetSdk = 36
-        versionCode = 42
-        versionName = "0.27.1"
+        versionCode = 45
+        versionName = "0.30.0"
     }
 
     // Dos versiones de la misma app:

@@ -1,7 +1,7 @@
-// La letra a tu gusto, como el visor de letras de Cristal: los fondos (la portada, colores vivos, aurora, ondas,
+// La letra a tu gusto, como el visor de letras de Elysium para Android: los fondos (la portada, colores vivos, aurora, ondas,
 // estrellas y los que bailan con la música: latido, anillos, barras gigantes, lava, túnel y rayos), el visualizador,
 // el borde de luz alrededor de la pantalla, el disco que gira y los tipos de letra. Y el panel «Personalizar», con
-// las mismas pestañas que en Cristal (Diseño, Fondo, Visual, Letra, Efectos, Barra, Borde): cada cambio se ve al momento.
+// las mismas pestañas que en Elysium para Android (Diseño, Fondo, Visual, Letra, Efectos, Barra, Borde): cada cambio se ve al momento.
 package com.nocheconfy.apolus.ui
 
 import com.nocheconfy.apolus.plataforma.rememberElegirFuente
@@ -134,7 +134,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-// ---------------------------------------------------------------- las opciones (como en Cristal)
+// ---------------------------------------------------------------- las opciones (como en Elysium para Android)
 
 val DISENOS = listOf("cabecera" to "Cabecera", "limpio" to "Solo letra", "vinilo" to "Vinilo")
 val FONDOS = listOf("portada" to "Portada difuminada", "color" to "Colores vivos", "aurora" to "Aurora", "ondas" to "Ondas",
@@ -635,7 +635,7 @@ private val PESTANAS = listOf(
 private val PALETA_GRIS = listOf(Color(0xFF6E6E78), Color(0xFFA0A0AA), Color(0xFF4A4A54))
 
 /**
- * Las opciones de la letra, en pestañas (como en Cristal). Cada opción se ve antes de elegirla: los fondos, los
+ * Las opciones de la letra, en pestañas (como en Elysium para Android). Cada opción se ve antes de elegirla: los fondos, los
  * visualizadores y los bordes en pequeño y moviéndose (con lo que suena o, en pausa, con una música inventada); el
  * resto, en dibujos. Y lo que eliges se ve detrás, al momento.
  */

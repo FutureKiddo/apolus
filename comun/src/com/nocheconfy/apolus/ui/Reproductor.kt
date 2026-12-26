@@ -225,15 +225,16 @@ fun Fondo(c: Cancion, colorPortada: Color) {
         if (desenfoqueReal && com.nocheconfy.apolus.datos.Op.fondoColor.v) {
             Portada(c, Modifier.fillMaxSize().scale(1.6f).blur(90.dp).alpha(0.35f), lado = 96, forma = RectangleShape)
         }
-        // el color de la portada, oscurecido (como en Mochy: con una portada dorada, el fondo es marrón dorado)
+        // el color de la portada: limpio y con cuerpo arriba (su tono, ni chillón ni sucio) y bajando largo hasta casi
+        // negro, con su mismo tono (como la pantalla de «Sonando» de Spotify, pero con la portada desenfocada debajo)
+        val tono = if (com.nocheconfy.apolus.datos.Op.fondoColor.v) tonoPagina(tinte) else lerp(tinte, Color.Black, 0.4f)
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    listOf(
-                        lerp(tinte, Color.Black, 0.52f).copy(alpha = 0.74f),
-                        lerp(tinte, Color.Black, 0.74f).copy(alpha = 0.84f),
-                        Color.Black.copy(alpha = 0.9f),
-                    )
+                    0f to tono.copy(alpha = 0.82f),
+                    0.4f to lerp(tono, Color.Black, 0.4f).copy(alpha = 0.86f),
+                    0.75f to lerp(tono, Color.Black, 0.72f).copy(alpha = 0.92f),
+                    1f to lerp(tono, Color.Black, 0.86f).copy(alpha = 0.96f),
                 )
             )
         )
