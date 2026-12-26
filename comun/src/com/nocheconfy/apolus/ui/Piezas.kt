@@ -295,6 +295,12 @@ fun FilaCancion(c: Cancion, sonando: Boolean, modifier: Modifier = Modifier, num
                     modifier = Modifier.width(52.dp).padding(end = 8.dp))
             }
             derecha?.invoke()
+            // con el dedo: los tres puntos abren el menú de la canción, como en Spotify (mantener el dedo también lo abre)
+            if (derecha == null && !ancha) {
+                val lista = LocalListaDeCancion.current
+                BotonIcono(Ic.Mas, "Más opciones", Modifier.padding(start = 2.dp), tam = 38.dp, iconoTam = 20.dp,
+                    fondo = Color.Transparent, color = A.Tenue) { MenuCancion.abrir(c, null, lista) }
+            }
         }
     }
 }

@@ -1,5 +1,5 @@
 // Apolus: el reproductor de música del móvil (tu música del móvil y, en la versión personal, la de internet).
-// Mismas versiones que Vaitor, Enfoque y Lucero (ya están en el PC).
+// Mismas versiones que Vaitor, Enfoque y Glaux (ya están en el PC).
 pluginManagement {
     repositories {
         google()

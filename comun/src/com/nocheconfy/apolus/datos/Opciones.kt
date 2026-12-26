@@ -178,7 +178,7 @@ object Op {
     /** ya has visto la bienvenida (cuenta, tus artistas y el recorrido) */
     val bienvenida = OpSi("bienvenida", false)
 
-    // la letra a tu gusto (lo que tenía el visor de letras de Cristal)
+    // la letra a tu gusto (lo que tenía el visor de letras de Elysium para Android)
     val visDiseno = OpTexto("visDiseno", "cabecera")
     val visFondo = OpTexto("visFondo", "portada")
     val visVelo = OpTexto("visVelo", "medio")

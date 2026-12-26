@@ -63,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -209,7 +210,19 @@ fun CabeceraPerfil(
     val ancha = LocalEscritorio.current
     Column(Modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth()) {
-            FondoPerfil(tono, id, banner, Modifier.matchParentSize())
+            // el banner se apaga por abajo y deja ver el tinte de la página (sin la raya de donde acababa)
+            FondoPerfil(
+                tono, id, banner,
+                Modifier.matchParentSize()
+                    .graphicsLayer(compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen)
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(
+                            Brush.verticalGradient(0f to Color.Black, 0.5f to Color.Black, 0.8f to Color.Black.copy(alpha = 0.55f), 1f to Color.Transparent),
+                            blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+                        )
+                    },
+            )
             Spacer(Modifier.statusBarsPadding().height(if (ancha) 190.dp else 150.dp))
             Row(
                 Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),

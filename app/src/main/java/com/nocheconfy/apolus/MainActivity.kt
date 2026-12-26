@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
         com.nocheconfy.apolus.datos.Sincronias.cargar(this)
         com.nocheconfy.apolus.datos.Favoritas.cargar(this)
         com.nocheconfy.apolus.datos.ArtistasFavoritos.cargar(this)
+        com.nocheconfy.apolus.datos.Gustos.cargar(this)
         com.nocheconfy.apolus.datos.EnRed.cargar(this)
         Preferencias.cargar(this)
         com.nocheconfy.apolus.datos.AspectoListas.cargar(this)
@@ -97,6 +98,13 @@ class MainActivity : ComponentActivity() {
         if (i?.getStringExtra("abrir") == "amigos") {
             i.removeExtra("abrir")
             com.nocheconfy.apolus.ui.AmigosEntrante.abrir = true
+            return
+        }
+        // desde un widget de Elysium: la pantalla que pide (por ahora, el reproductor; las demás abren Apolus normal)
+        val pantalla = i?.getStringExtra("elysium.pantalla")
+        if (i != null && pantalla != null) {
+            i.removeExtra("elysium.pantalla")
+            if (pantalla == "reproductor") com.nocheconfy.apolus.ui.ReproductorEntrante.abrir = true
             return
         }
         if (i?.action != android.content.Intent.ACTION_SEND) return

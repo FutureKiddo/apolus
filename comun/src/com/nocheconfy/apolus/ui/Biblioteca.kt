@@ -302,6 +302,7 @@ fun BuscarPantalla(nav: Navegacion, estado: EstadoMusica) {
         value = Red.sugerencias(texto.trim())
     }
     val columnasAlbumes = ((pantalla().ancho - 40) / 175).coerceIn(2, 7)
+    val columnasExplorar = ((pantalla().ancho - 40) / 190).coerceIn(2, 6)
     val ctx = LocalContexto.current
     val filas by com.nocheconfy.apolus.datos.Descubrir.filas.collectAsState()
     val pendientes by com.nocheconfy.apolus.datos.Descubrir.pendientes.collectAsState()
@@ -403,6 +404,18 @@ fun BuscarPantalla(nav: Navegacion, estado: EstadoMusica) {
             }
             if (orden.isNotEmpty()) item(key = "d-fin") { Spacer(Modifier.height(18.dp)) }
         }
+        // «Explorar»: las ondas (géneros) en tarjetas de color; tocar una la busca
+        if (Red.disponible && texto.isBlank()) {
+            item(key = "explorar-titulo") { Text("Explorar", style = titulo(22), modifier = Modifier.padding(top = 14.dp, bottom = 12.dp)) }
+            val cols = columnasExplorar
+            val ondas = com.nocheconfy.apolus.datos.Mezclas.CATALOGO
+            items(ondas.chunked(cols), key = { "explorar-" + it.first().nombre }) { fila ->
+                Row(Modifier.padding(bottom = 12.dp).entrada(10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    for (o in fila) TarjetaExplorar(o.nombre, ondas.indexOf(o), Modifier.weight(1f)) { buscar(o.busqueda) }
+                    repeat(cols - fila.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
         if (Red.disponible && texto.isBlank()) item(key = "ohana-canal") {
             FilaSugerencia("Ohana · canciones del canal", Ic.Globo, alRellenar = null) {
                 nav.abrir(Pagina.CanalDeRed("https://www.youtube.com/@Ohana-xs7fb", "Ohana"))
@@ -493,7 +506,13 @@ fun ListaPantalla(p: Pagina.Lista, nav: Navegacion, estado: EstadoMusica) {
         LocalSinAlbum provides unAlbum, LocalConFecha provides conFecha, LocalAcento provides acento,
         LocalListaDeCancion provides p.mezcla?.takeIf { mezcla?.tipo == "spotify" },
     ) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = RellenoAbajo)) {
+    // el color de la barra de arriba: el del banner de la lista si tiene, si no el de sus canciones
+    val aspecto by com.nocheconfy.apolus.datos.AspectoListas.datos.collectAsState()
+    val banner = clave?.let { aspecto[it]?.banner }
+    val tinteBanner by rememberTinteImagen(banner)
+    val tono = tonoPagina(if (clase == ClaseLista.Lista && banner != null) tinteBanner else tinte)
+    PaginaConBarra(p.titulo, tono, nav, alReproducir.takeIf { canciones.isNotEmpty() }) { desplazada ->
+    LazyColumn(Modifier.fillMaxSize(), state = desplazada, contentPadding = PaddingValues(bottom = RellenoAbajo)) {
         item(key = "cabecera") {
             if (clase == ClaseLista.Lista) Column {
                 CabeceraSobre(
@@ -542,6 +561,7 @@ fun ListaPantalla(p: Pagina.Lista, nav: Navegacion, estado: EstadoMusica) {
                 Text("$minutos MIN", style = cuerpo(12, A.Tenue))
             }
         }
+    }
     }
     }
     if (editando && clave != null) EditorLista(clave, p.titulo, porDefecto) { editando = false }

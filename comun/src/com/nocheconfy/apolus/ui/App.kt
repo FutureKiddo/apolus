@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -79,6 +81,8 @@ sealed interface Pagina {
     ) : Pagina
     /** «Tus ondas»: los géneros que te gustan para las mezclas */
     data object Ondas : Pagina
+    /** «Tus gustos»: tus artistas (y su escena), tus canciones, tus ondas; traer tu Wrapped o tu Recap */
+    data object Gustos : Pagina
     /** el Laboratorio de sonido (ecualizador, escenario, 8D…) */
     data object Sonido : Pagina
     /** «Tu Spotify»: lo que has escuchado allí y tus listas de allí (de tus datos de Spotify) */
@@ -179,6 +183,11 @@ object Preferencias {
 val RellenoAbajo: androidx.compose.ui.unit.Dp
     @Composable get() = LocalRellenoAbajo.current
 
+/** Abrir el reproductor desde fuera (un widget de Elysium en Android). */
+object ReproductorEntrante {
+    var abrir by mutableStateOf(false)
+}
+
 /**
  * Para soltar el buscador desde fuera: en Android, al irte a otra app (si se quedaba con el foco, al volver salía el
  * teclado encima de todo).
@@ -248,6 +257,15 @@ private fun AppDentro(nav: Navegacion) {
         }
     }
 
+    // desde un widget de Elysium («elysium.pantalla» = «reproductor»): el reproductor abierto
+    LaunchedEffect(ReproductorEntrante.abrir) {
+        if (ReproductorEntrante.abrir) {
+            ReproductorEntrante.abrir = false
+            nav.vista = Vista.Reproductor
+            nav.reproductor = true
+        }
+    }
+
     Atras(enabled = OdiseaVista.abierta || Bienvenida.paso != null || Recorrido.activo || nav.reproductor || nav.pila.isNotEmpty() || nav.seccion != Seccion.Inicio) {
         when {
             // en la Odisea, se cierra; en la bienvenida, un paso atrás; en el recorrido, se acaba
@@ -284,6 +302,16 @@ private fun AppDentro(nav: Navegacion) {
         Box(Modifier.fillMaxSize().hazeSource(haze)) {
             FondoTemporada()
             Contenido(nav, estado)
+        }
+        // detrás del mini reproductor y la barra (en el móvil): la lista se apaga hacia abajo en vez de verse cortada
+        if (pantalla().ancho < 600) {
+            val altoFundido by androidx.compose.animation.core.animateDpAsState(
+                if (estado.cancion != null) 196.dp else 124.dp, tween(420), label = "fundido",
+            )
+            val abajoSistema = with(androidx.compose.ui.platform.LocalDensity.current) {
+                WindowInsets.navigationBars.getBottom(this).toDp()
+            }
+            FundidoAbajo(altoFundido + abajoSistema, Modifier.align(Alignment.BottomCenter))
         }
         // la nieve, las luces… por encima de todo menos del reproductor (no se lleva los toques)
         CapaTemporada(estado.sonando)
@@ -344,8 +372,13 @@ private fun MiniReproductor(estado: EstadoMusica, haze: HazeState, alAbrir: () -
                 }
             }
     ) {
-        // el brillo de la canción: su color entra por la izquierda, detrás de la portada
-        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(luzDe(tinte).copy(alpha = 0.3f), luzDe(tinte).copy(alpha = 0.08f), Color.Transparent))))
+        // del color de su portada (apagado, casi opaco, como en Spotify); pasa despacio de una canción a otra
+        val tono = tonoMini(tinte)
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(
+            tono.copy(alpha = 0.97f), androidx.compose.ui.graphics.lerp(tono, Color.Black, 0.25f).copy(alpha = 0.95f),
+        ))))
+        // y un brillo fino arriba, para que no parezca una pegatina plana
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.White.copy(alpha = 0.08f), 0.45f to Color.Transparent)))
         Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Relevo(c, Modifier.weight(1f), clave = { it.id }) { s ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -435,6 +468,7 @@ fun Contenido(nav: Navegacion, estado: EstadoMusica) {
             is Pagina.ListaDeAmigo -> ListaAmigoPantalla(d, nav, estado)
             is Pagina.ListasDeAmigo -> ListasAmigoPantalla(d, nav)
             Pagina.Ondas -> OndasPantalla(nav)
+            Pagina.Gustos -> GustosPantalla(nav)
             Pagina.Sonido -> SonidoPantalla(nav)
             Pagina.Spotify -> SpotifyPantalla(nav)
         }

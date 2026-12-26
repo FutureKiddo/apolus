@@ -799,6 +799,20 @@ object Amigos {
         return datos
     }
 
+    // ---------------------------------------------------------------- tus gustos (ver datos/Gustos)
+
+    /** Si este aparato tiene perfil en el servidor (para llevar tus gustos a tus otros aparatos). */
+    val conPerfil: Boolean get() = disponible && !simulado && Nube.tieneSesion && _perfil.value != null
+
+    /** Tus gustos guardados en el servidor ({datos, cambiado}), o null si no hay. Solo desde un hilo de fondo. */
+    fun gustosNube(): JSONObject? = objetoONulo(Nube.rpc("apolus_gustos"))
+
+    /** Manda tus gustos ([cuando]: cuándo cambiaron) y devuelve los que quedan en el servidor ({datos, cambiado}). */
+    fun ponerGustosNube(datos: JSONObject, cuando: Long): JSONObject? =
+        objetoONulo(Nube.rpc("apolus_poner_gustos", JSONObject().put("datos", datos).put("cuando", cuando)))
+
+    private fun objetoONulo(t: String): JSONObject? = t.trim().let { if (it.isEmpty() || it == "null") null else JSONObject(it) }
+
     /** Para la prueba (--prueba-amigos=…,juntar): publica [datos] como si lo mandara el aparato [marca]. */
     suspend fun publicarComo(datos: JSONObject, marca: String) {
         val p = _perfil.value ?: error("Sin perfil")
