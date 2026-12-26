@@ -57,6 +57,11 @@ const U = {
   k_nuevo: 'b0000000-0000-0000-0000-000000000007',
   k_intruso: 'b0000000-0000-0000-0000-000000000008',
   k_intruso2: 'b0000000-0000-0000-0000-000000000009',
+  // gustos
+  g_movil: 'c0000000-0000-0000-0000-000000000001',
+  g_tablet: 'c0000000-0000-0000-0000-000000000002',
+  g_otro: 'c0000000-0000-0000-0000-000000000003',
+  g_nuevo: 'c0000000-0000-0000-0000-000000000004',
 };
 for (const id of Object.values(U)) await db.query('insert into auth.users values ($1)', [id]);
 
@@ -407,6 +412,31 @@ console.log('Cuentas');
   // borrar el perfil entero se lleva la cuenta
   await como('k_otro', `select public.apolus_salir(true)`);
   ok((await uno('k_nuevo', `select public.apolus_libre('casa_2')`)).libre, 'borrar el perfil entero libera su usuario');
+}
+
+console.log('Gustos');
+{
+  const G = (await uno('g_movil', `select public.apolus_crear('Dani', 'Android')`)).perfil;
+  ok((await uno('g_movil', `select public.apolus_gustos()`)) === null, 'sin gustos todavía: null');
+  const d1 = { v: 1, artistas: [{ n: 'Milo J', p: 1 }, { n: 'Trueno', p: 0.95 }], ondas: ['Trap argentino'] };
+  const r1 = await uno('g_movil', `select public.apolus_poner_gustos($1::jsonb, $2)`, [JSON.stringify(d1), 1000]);
+  ok(r1.cambiado === 1000 && r1.datos.artistas[0].n === 'Milo J', 'se guardan y vuelven');
+  const cod = await uno('g_movil', `select public.apolus_codigo_aparato()`);
+  ok((await uno('g_tablet', `select public.apolus_unir_aparato($1, 'Tablet')`, [cod.codigo])).ok, 'la tablet se une a tu perfil');
+  ok((await uno('g_tablet', `select public.apolus_gustos()`))?.datos?.artistas?.length === 2, 'y ve los mismos gustos');
+  const viejo = await uno('g_tablet', `select public.apolus_poner_gustos($1::jsonb, $2)`, [JSON.stringify({ v: 1, artistas: [] }), 500]);
+  ok(viejo.cambiado === 1000 && viejo.datos.artistas.length === 2, 'unos más viejos no pisan los nuevos (y vuelven los nuevos)');
+  const nuevo = await uno('g_tablet', `select public.apolus_poner_gustos($1::jsonb, $2)`, [JSON.stringify({ v: 1, artistas: [{ n: 'Paulo Londra', p: 0.9 }] }), 2000]);
+  ok(nuevo.cambiado === 2000 && (await uno('g_movil', `select public.apolus_gustos()`)).datos.artistas[0].n === 'Paulo Londra', 'unos más nuevos sí, y el móvil los ve');
+  await uno('g_otro', `select public.apolus_crear('Otra')`);
+  ok((await uno('g_otro', `select public.apolus_gustos()`)) === null, 'otra persona no ve los tuyos');
+  ok((await falla('g_nuevo', `select public.apolus_gustos()`))?.includes('no tiene perfil'), 'sin perfil, no hay gustos');
+  ok((await falla('anon', `select public.apolus_gustos()`))?.includes('permission denied'), 'sin sesión no se puede');
+  ok((await falla('g_movil', `select * from public.apolus_gustos`))?.includes('permission denied'), 'la tabla no se puede leer');
+  ok((await falla('g_movil', `select public.apolus_poner_gustos('[1,2]'::jsonb, 3000)`))?.includes('buena forma'), 'unos gustos sin forma no valen');
+  ok((await falla('g_movil', `select public.apolus_poner_gustos($1::jsonb, 3000)`, [JSON.stringify({ x: 'a'.repeat(200001) })]))?.includes('buena forma'), 'ni demasiado grandes');
+  await como('g_movil', `select public.apolus_salir(true)`);
+  ok((await db.query(`select 1 from public.apolus_gustos where perfil = $1`, [G.id])).rows.length === 0, 'borrar el perfil se lleva sus gustos');
 }
 
 console.log(`\n${bien} bien, ${fallos} mal`);

@@ -20,8 +20,10 @@
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
 
     <!-- Para saber si está la app de Vaitor (que lleva lo que suena a Elysium, en el PC) -->
+    <!-- y Elysium (sus widgets): sin esto, desde Android 11 no le llegaría lo que suena -->
     <queries>
         <package android:name="com.nocheconfy.vaitor" />
+        <package android:name="com.nocheconfy.elysium" />
     </queries>
 
     <application
@@ -164,6 +166,17 @@
                 <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
                 <action android:name="android.bluetooth.a2dp.profile.action.CONNECTION_STATE_CHANGED" />
                 <action android:name="android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Elysium pide lo que suena (PEDIR) o manda play/pausa, siguiente y anterior (ORDEN). El receptor comprueba
+             que lo manda Elysium de verdad (el creador del PendingIntent «quien»). -->
+        <receiver
+            android:name=".musica.ReceptorElysium"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.nocheconfy.elysium.PEDIR" />
+                <action android:name="com.nocheconfy.elysium.ORDEN" />
             </intent-filter>
         </receiver>
     </application>

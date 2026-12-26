@@ -478,7 +478,8 @@ fun AlbumRedPantalla(p: Pagina.AlbumDeRed, nav: Navegacion, estado: EstadoMusica
         PortadaUrl(a.portada, m, forma = esquinas(if (escritorio) 10 else 20), semilla = a.url.hashCode().toLong())
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalAcento provides luzDe(tinte), LocalSinAlbum provides true) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = RellenoAbajo)) {
+    PaginaConBarra(a.titulo, tonoPagina(tinte), nav, alReproducir.takeIf { lista.isNotEmpty() }) { desplazada ->
+    LazyColumn(Modifier.fillMaxSize(), state = desplazada, contentPadding = PaddingValues(bottom = RellenoAbajo)) {
         item(key = "cabecera") {
             if (escritorio) CabeceraLista(a.artista, a.titulo, detalle, null, nav, imagen, alReproducir, alMezclar, extra = guardarTodo,
                 tinte = tinte, alKicker = alArtista)
@@ -511,6 +512,7 @@ fun AlbumRedPantalla(p: Pagina.AlbumDeRed, nav: Navegacion, estado: EstadoMusica
                 Text("$minutos MIN", style = cuerpo(12, A.Tenue))
             }
         }
+    }
     }
     }
 }
@@ -630,8 +632,12 @@ fun ArtistaRedPantalla(p: Pagina.ArtistaDeRed, nav: Navegacion, estado: EstadoMu
     val tinteLocal by rememberTinte(locales.firstOrNull())
     val tinte = if (foto != null) tinteFoto else tinteLocal
     val debajo = tinteSobre(tinte, fondo, 0.42f)
+    val paraTocarArriba = remember(populares, locales) {
+        (populares + locales).distinctBy { com.nocheconfy.apolus.datos.Biblioteca.mismaCancion(it.titulo, it.artista) }
+    }
     androidx.compose.runtime.CompositionLocalProvider(LocalAcento provides luzDe(tinte)) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = RellenoAbajo)) {
+    PaginaConBarra(nombre, tonoPagina(tinte), nav, paraTocarArriba.takeIf { it.isNotEmpty() }?.let { l -> { Mando.tocar(l, 0, nombre = nombre) } }) { desplazada ->
+    LazyColumn(Modifier.fillMaxSize(), state = desplazada, contentPadding = PaddingValues(bottom = RellenoAbajo)) {
         item(key = "cabecera") {
             Box(Modifier.fillMaxWidth().height(if (escritorio) 340.dp else 420.dp)) {
                 if (foto != null) FotoArtista(foto, Modifier.fillMaxSize(), semilla)
@@ -650,7 +656,7 @@ fun ArtistaRedPantalla(p: Pagina.ArtistaDeRed, nav: Navegacion, estado: EstadoMu
                     Text("ARTISTA", style = cuerpo(12, A.Suave, FontWeight.Bold), letterSpacing = 3.sp)
                     Text(
                         nombre, style = titulo(if (nombre.length <= 10) 60 else if (nombre.length <= 18) 46 else 34),
-                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp),
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp).marcaTitulo(LocalMarcaTitulo.current),
                     )
                 }
             }
@@ -738,6 +744,7 @@ fun ArtistaRedPantalla(p: Pagina.ArtistaDeRed, nav: Navegacion, estado: EstadoMu
             }
         }
         item(key = "fin") { Spacer(Modifier.height(24.dp)) }
+    }
     }
     }
 }

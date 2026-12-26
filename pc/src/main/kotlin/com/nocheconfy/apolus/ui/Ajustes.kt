@@ -834,7 +834,7 @@ private fun AcercaDePantalla(nav: Navegacion) {
     }
 }
 
-const val VERSION_PC = "0.27.1"
+const val VERSION_PC = "0.30.0"
 
 /** El selector de carpetas de Windows. */
 private fun elegirCarpeta(actual: File): File? {

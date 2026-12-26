@@ -1,11 +1,11 @@
 // ApolusSesion: Apolus para PC es Java y Java no puede hablar con la «sesión multimedia» de Windows (lo que ven el
-// panel de volumen, las teclas de música, FluentFlyout y Orbit). Este ayudante lo hace por él:
+// panel de volumen, las teclas de música, FluentFlyout y Elysium). Este ayudante lo hace por él:
 //
 //   · Apolus le escribe por su entrada una línea JSON con lo que suena cada vez que cambia
 //     {"t":título,"a":artista,"al":álbum,"p":portada.jpg,"s":"sonando|pausa|nada","pos":ms,"dur":ms}
 //   · él contesta por su salida lo que se pulsa fuera: play, pause, next, prev, seek <ms>.
 //
-// Se presenta como «Apolus» (AppUserModelID), el mismo que lleva su acceso del menú Inicio, así que Windows y Orbit lo
+// Se presenta como «Apolus» (AppUserModelID), el mismo que lleva su acceso del menú Inicio, así que Windows y Elysium lo
 // enseñan con su nombre y su icono. Se cierra solo cuando Apolus se cierra (se acaba su entrada).
 //
 // `ApolusSesion --acceso <archivo.lnk>`: le pone ese AppUserModelID al acceso de Apolus (una vez, al instalar).

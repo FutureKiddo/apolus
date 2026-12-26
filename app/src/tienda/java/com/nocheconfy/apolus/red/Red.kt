@@ -19,6 +19,8 @@ object Red {
 
     suspend fun mezcla(video: String): List<Cancion> = emptyList()
 
+    suspend fun relacionados(nombre: String): List<String> = emptyList()
+
     suspend fun cancionPara(titulo: String, artista: String): Cancion? = null
 
     data class Pedida(val titulo: String, val artista: String, val portada: String?)

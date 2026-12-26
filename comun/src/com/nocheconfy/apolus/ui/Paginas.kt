@@ -119,14 +119,6 @@ fun claseDe(p: Pagina.Lista): ClaseLista = when {
     else -> ClaseLista.Lista
 }
 
-/** El velo de color de arriba de un álbum o un artista («Color de portada»): fuerte arriba y nada al 80 %. */
-fun veloTinte(tinte: Color): Brush {
-    val base = lerp(tinte, Color.Black, 0.12f)
-    return Brush.verticalGradient(
-        0f to base.copy(alpha = 0.94f), 0.3f to base.copy(alpha = 0.5f), 0.58f to base.copy(alpha = 0.15f), 0.8f to Color.Transparent,
-    )
-}
-
 /** El color de [tinte] puesto sobre [fondo] (para que una foto se funda con la página teñida, sin costura). */
 fun tinteSobre(tinte: Color, fondo: Color, cuanto: Float = 0.5f): Color = lerp(fondo, lerp(tinte, Color.Black, 0.12f), cuanto)
 
@@ -234,18 +226,20 @@ fun CabeceraSobre(
     val deImagen = banner ?: tinteDe.takeIf { muestra == null }
     val tinteBanner by rememberTinteImagen(deImagen)
     val color = if (deImagen != null) tinteBanner else tinteCancion
-    val fondo = LocalFondo.current
     val alto = if (ancha) 300.dp else 236.dp
     val lado = if (ancha) 136.dp else 64.dp
-    Box(Modifier.fillMaxWidth().height(alto)) {
+    // el tono de la lista: el banner (o su color) se funde en él y él sigue bajando, largo, por detrás de los botones
+    val tono = tonoPagina(color)
+    Box(Modifier.fillMaxWidth().height(alto).veloPagina(tono, extra = if (ancha) 280.dp else 250.dp, desde = alto)) {
         if (banner != null) ImagenAspecto(banner, Modifier.fillMaxSize(), RectangleShape, lado = 1280)
         else {
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(fondoDe(color, 0.3f), fondoDe(color, 0.62f)))))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(lerp(tono, Color.White, 0.08f), tono))))
             Aura(color, Modifier.fillMaxSize(), fuerza = 0.9f)
         }
-        // arriba, sombra para los botones; abajo, oscuro para leer el nombre y fundirse con la página
+        // arriba, sombra para los botones; abajo, el tono (sin costura con el velo de debajo)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
-            0f to Color.Black.copy(alpha = 0.32f), 0.35f to Color.Transparent, 0.45f to Color.Transparent, 1f to fondo.copy(alpha = 0.92f),
+            0f to Color.Black.copy(alpha = 0.32f), 0.3f to Color.Transparent, 0.42f to Color.Transparent,
+            0.72f to tono.copy(alpha = 0.62f), 1f to tono,
         )))
         Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = if (ancha) 24.dp else 16.dp, vertical = if (ancha) 16.dp else 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -278,7 +272,8 @@ fun CabeceraSobre(
                 Text(kicker, style = cuerpo(if (ancha) 14 else 13, Color(0xFFE6E6EA), FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val tam = if (ancha) (if (titulo.length <= 14) 64 else if (titulo.length <= 26) 46 else 34)
                           else (if (titulo.length <= 10) 40 else if (titulo.length <= 18) 32 else 26)
-                Text(titulo, style = titulo(tam), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(titulo, style = titulo(tam), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.marcaTitulo(LocalMarcaTitulo.current))
                 if (ancha) Text(detalle, style = cuerpo(14, A.Suave), maxLines = 1, modifier = Modifier.padding(top = 6.dp))
             }
         }
@@ -298,8 +293,8 @@ fun CabeceraTenida(
     tinte: Color, kicker: String, titulo: String, detalle: String, nav: Navegacion, redonda: Boolean,
     imagen: @Composable (Modifier) -> Unit, artista: String? = null, alArtista: (() -> Unit)? = null,
 ) {
-    Box(Modifier.fillMaxWidth()) {
-        Box(Modifier.matchParentSize().background(veloTinte(tinte)))
+    // el color de la carátula, largo: pasa por detrás del nombre, los botones y las primeras canciones
+    Box(Modifier.fillMaxWidth().veloPagina(tonoPagina(tinte), extra = 210.dp)) {
         Column(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                 if (nav.pila.isNotEmpty()) BotonIcono(Ic.Atras, "Volver", fondo = Color.Black.copy(alpha = 0.28f)) { nav.pila.removeAt(nav.pila.lastIndex) }
@@ -309,7 +304,7 @@ fun CabeceraTenida(
             Text(kicker.uppercase(), style = cuerpo(12, Color(0xFFE6E6EA), FontWeight.Bold), letterSpacing = androidx.compose.ui.unit.TextUnit(2.5f, androidx.compose.ui.unit.TextUnitType.Sp),
                 modifier = Modifier.padding(top = 18.dp))
             Text(titulo, style = titulo(if (titulo.length <= 14) 32 else 26), textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp))
+                modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp).marcaTitulo(LocalMarcaTitulo.current))
             if (artista != null) Text(
                 artista, style = cuerpo(15, A.Texto, FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 24.dp).clip(CircleShape)

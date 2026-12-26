@@ -1,5 +1,5 @@
 // Cómo suena la música ahora, en 32 bandas (graves a la izquierda), para el visualizador, los fondos que bailan y el
-// borde de luz de la letra (lo mismo que hacía el visor de Cristal). Sin permiso de micrófono: el reproductor le pasa
+// borde de luz de la letra (lo mismo que hacía el visor de Elysium para Android). Sin permiso de micrófono: el reproductor le pasa
 // una copia del sonido antes de tocarlo (TeeAudioProcessor de Media3), aquí se analiza (FFT) y cada análisis se guarda
 // con el momento en que va a sonar, para que lo que se ve vaya a tiempo con lo que se oye.
 package com.nocheconfy.apolus.musica

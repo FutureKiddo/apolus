@@ -164,6 +164,55 @@ object Red {
         }
     }
 
+    /**
+     * Los artistas de la escena de [nombre]: los que YouTube Music pone en su página en «Puede que también te guste»
+     * (de Milo J: Taiu, Tiago PZK, Bizarrap, Nicki Nicole, Trueno, DUKI, WOS, Paulo Londra…), en su orden. Vacío si no
+     * lo encuentra. Son dos peticiones (buscar su canal y abrir su página): se recuerda lo que da (ver Gustos). Si
+     * YouTube no responde, falla (para no apuntarlo como «sin escena» durante un mes).
+     */
+    suspend fun relacionados(nombre: String): List<String> = withContext(Dispatchers.IO) {
+        iniciar()
+        val l = artistas(nombre)
+        val canal = l.firstOrNull { Biblioteca.normal(it.nombre) == Biblioteca.normal(nombre) }
+            ?: l.firstOrNull()?.takeIf { esDe(it.nombre, nombre) || esDe(nombre, it.nombre) }
+            ?: return@withContext emptyList()
+        val id = Regex("""/channel/(UC[A-Za-z0-9_-]{22})""").find(canal.url)?.groupValues?.get(1) ?: return@withContext emptyList()
+        relacionadosDe(id)
+    }
+
+    /** La página del canal [canal] en YouTube Music (su cliente web) y, de ella, la fila de artistas. */
+    private fun relacionadosDe(canal: String): List<String> {
+        val loc = NewPipe.getPreferredLocalization()
+        val version = runCatching { YoutubeParsingHelper.getYoutubeMusicClientVersion() }.getOrNull() ?: "1.20251215.01.00"
+        val cliente = JSONObject().put("clientName", "WEB_REMIX").put("clientVersion", version)
+            .put("hl", loc.languageCode).put("gl", NewPipe.getPreferredContentCountry().countryCode)
+        val cuerpo = JSONObject().put("context", JSONObject().put("client", cliente)).put("browseId", canal)
+        val cab = mapOf(
+            "Origin" to listOf("https://music.youtube.com"), "Referer" to listOf("https://music.youtube.com/"),
+            "X-YouTube-Client-Name" to listOf("67"), "X-YouTube-Client-Version" to listOf(version),
+        )
+        val resp = NewPipe.getDownloader().postWithContentTypeJson("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false",
+            cab, cuerpo.toString().toByteArray(Charsets.UTF_8), loc)
+        if (resp.responseCode() != 200) throw java.io.IOException("YouTube Music: ${resp.responseCode()}")
+        val secciones = JSONObject(resp.responseBody()).optJSONObject("contents")?.optJSONObject("singleColumnBrowseResultsRenderer")
+            ?.optJSONArray("tabs")?.optJSONObject(0)?.optJSONObject("tabRenderer")?.optJSONObject("content")
+            ?.optJSONObject("sectionListRenderer")?.optJSONArray("contents") ?: return emptyList()
+        // la fila cuyas cosas son artistas (su título va en el idioma de la app: se mira lo que lleva, no cómo se llama)
+        for (i in 0 until secciones.length()) {
+            val cosas = secciones.optJSONObject(i)?.optJSONObject("musicCarouselShelfRenderer")?.optJSONArray("contents") ?: continue
+            val nombres = (0 until cosas.length()).mapNotNull { k ->
+                val c = cosas.optJSONObject(k)?.optJSONObject("musicTwoRowItemRenderer") ?: return@mapNotNull null
+                val tipo = c.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")
+                    ?.optJSONObject("browseEndpointContextSupportedConfigs")?.optJSONObject("browseEndpointContextMusicConfig")
+                    ?.optString("pageType")
+                if (tipo != "MUSIC_PAGE_TYPE_ARTIST") return@mapNotNull null
+                c.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text")?.trim()?.takeIf { it.isNotEmpty() }
+            }
+            if (nombres.size >= 2) return nombres
+        }
+        return emptyList()
+    }
+
     /** Si [artistas] («Milo J, Nicki Nicole») lleva a [nombre] («Milo J») entero, no un trozo («Milo»). */
     private fun esDe(artistas: String, nombre: String): Boolean {
         val n = Biblioteca.normal(nombre)
