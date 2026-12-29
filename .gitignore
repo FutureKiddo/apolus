@@ -10,6 +10,8 @@ local.properties
 *.jks
 *.keystore
 key.properties
+*.p12
+*-lineage.bin
 
 # entregas, copias y compilados
 entregas/
